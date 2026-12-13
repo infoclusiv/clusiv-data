@@ -1,5 +1,6 @@
-import { normalizeNoteTags } from "$lib/utils/noteTags";
+import { getAvailableNoteTags, normalizeNoteTags } from "$lib/utils/noteTags";
 import { ensurePrimaryMapNotes } from "$lib/utils/conceptPrimaryNotes";
+import { normalizeMapArchiveOffsets } from "$lib/utils/conceptMapArchive";
 
 import type {
   AppData,
@@ -14,6 +15,7 @@ import type {
   ItemImage,
   NoteLink,
   NoteDocument,
+  NoteTask,
   Link,
   LinkFormInput,
   QuickText,
@@ -72,6 +74,7 @@ export function createDefaultAppData(): AppData {
       ),
     },
     __SYSTEM_TASKS__: [],
+    __SYSTEM_NOTE_TAGS__: [],
     __SYSTEM_QUICK_TEXTS__: [],
     __SYSTEM_QUICK_TEXT_GROUPS__: [],
     __SYSTEM_FLOWS__: [],
@@ -97,6 +100,7 @@ export function normalizeConceptNodes(value: unknown): ConceptNode[] {
       id: node.id,
       category_id: node.category_id,
       parent_id: typeof node.parent_id === "string" && node.parent_id.trim() ? node.parent_id : null,
+      parent_note_id: typeof node.parent_note_id === "string" && node.parent_note_id.trim() ? node.parent_note_id : undefined,
       title: node.title.trim(),
       color: typeof node.color === "string" && (CONCEPT_COLORS as readonly string[]).includes(node.color) ? node.color : "emerald",
       icon: typeof node.icon === "string" && node.icon ? node.icon : "Layers",
@@ -119,6 +123,12 @@ export function normalizeConceptNodes(value: unknown): ConceptNode[] {
       linked_note_ids: Array.isArray(node.linked_note_ids)
         ? [...new Set(node.linked_note_ids.filter((id): id is string => typeof id === "string" && id.trim().length > 0))]
         : [],
+      group_note_ids: normalizeLinkedNoteIds(node.group_note_ids),
+      archived: node.archived === true,
+      archived_note_ids: normalizeLinkedNoteIds(node.archived_note_ids),
+      is_group: node.is_group === true,
+      group_member_keys: Array.isArray(node.group_member_keys) ? normalizeLinkedNoteIds(node.group_member_keys) : undefined,
+      group_title: typeof node.group_title === "string" ? node.group_title : undefined,
     });
   }
   return result;
@@ -217,6 +227,24 @@ export function normalizeLink(link: LinkFormInput | unknown, _fallbackIndex: num
   };
 }
 
+export function replaceCategoryLink(
+  draft: AppData, sourceId: string, index: number, destinationId: string, input: Link,
+): void {
+  const source = getCategory(draft, sourceId);
+  const destination = getCategory(draft, destinationId);
+  if (!source || !destination) throw new Error("La categoría ya no existe.");
+  const current = source.links[index];
+  if (!current) throw new Error("No se encontró el enlace.");
+
+  const updated = { ...current, ...input };
+  if (source === destination) {
+    source.links[index] = updated;
+  } else {
+    source.links.splice(index, 1);
+    destination.links.push(updated);
+  }
+}
+
 export function normalizeLinks(value: unknown): Link[] {
   if (!Array.isArray(value)) {
     return [];
@@ -269,6 +297,21 @@ export function normalizeNoteDocuments(value: unknown): NoteDocument[] {
   });
 }
 
+export function normalizeNoteTasks(value: unknown): NoteTask[] {
+  if (!Array.isArray(value)) return [];
+  const seen = new Set<string>();
+  return value.flatMap((entry, index) => {
+    if (!entry || typeof entry !== "object") return [];
+    const task = entry as Partial<NoteTask>;
+    const title = typeof task.title === "string" ? task.title.trim() : "";
+    if (!title) return [];
+    const id = typeof task.id === "string" && task.id.trim() ? task.id : `note-task-${index}`;
+    if (seen.has(id)) return [];
+    seen.add(id);
+    return [{ id, title, done: task.done === true }];
+  });
+}
+
 function normalizeItem(value: unknown, fallbackId: string): Item | null {
   if (!value || typeof value !== "object") {
     return null;
@@ -285,6 +328,7 @@ function normalizeItem(value: unknown, fallbackId: string): Item | null {
     images: normalizeItemImages(candidate.images),
     links: candidate.type === "note" ? normalizeNoteLinks(candidate.links) : [],
     documents: candidate.type === "note" ? normalizeNoteDocuments(candidate.documents) : [],
+    note_tasks: candidate.type === "note" ? normalizeNoteTasks(candidate.note_tasks) : [],
     tags: candidate.type === "note" ? normalizeNoteTags(candidate.tags) : [],
     type: candidate.type === "note" ? "note" : "task",
     done: Boolean(candidate.done),
@@ -554,6 +598,8 @@ export function normalizeAppData(appData: AppData | null | undefined): AppData {
 
   const categories = getCategoryMap(normalized);
   normalized.__SYSTEM_TASKS__ = normalizeItems(getTasks(normalized));
+  normalized.__SYSTEM_NOTE_TAGS__ = getAvailableNoteTags(normalized.__SYSTEM_TASKS__,
+    normalizeNoteTags(normalized.__SYSTEM_NOTE_TAGS__, Infinity));
   const tasks = getTasks(normalized);
   normalized.__SYSTEM_QUICK_TEXTS__ = normalizeQuickTexts(getQuickTexts(normalized));
   normalized.__SYSTEM_QUICK_TEXT_GROUPS__ = normalizeQuickTextGroups(
@@ -588,6 +634,13 @@ export function normalizeAppData(appData: AppData | null | undefined): AppData {
     category.icon ||= "Carpeta";
     category.links = normalizeLinks(category.links);
     category.notes ||= "";
+    if (category.map_archive_offsets !== undefined) category.map_archive_offsets = normalizeMapArchiveOffsets(category.map_archive_offsets);
+    const rootPosition = category.map_root_position;
+    if (rootPosition && Number.isFinite(rootPosition.x) && Number.isFinite(rootPosition.y)) {
+      category.map_root_position = { x: Math.round(rootPosition.x), y: Math.round(rootPosition.y) };
+    } else {
+      delete category.map_root_position;
+    }
     delete (category as Category & { type?: string }).type;
     if (categoryId === GENERAL_CATEGORY_ID) {
       category.parent_id = null;
@@ -663,8 +716,19 @@ export function normalizeAppData(appData: AppData | null | undefined): AppData {
 
   for (const node of normalized.__SYSTEM_CONCEPT_NODES__) {
     node.linked_note_ids = node.linked_note_ids.filter((noteId) => validNoteIds.has(noteId));
+    node.group_note_ids = node.group_note_ids?.filter(noteId => node.linked_note_ids.includes(noteId));
+    node.archived_note_ids = node.archived_note_ids?.filter(noteId => node.linked_note_ids.includes(noteId));
     node.note_positions = Object.fromEntries(Object.entries(node.note_positions)
       .filter(([noteId]) => node.linked_note_ids.includes(noteId)));
+  }
+
+  for (const node of normalized.__SYSTEM_CONCEPT_NODES__) {
+    if (!node.parent_note_id) continue;
+    const owner = node.parent_id ? nodeById.get(node.parent_id) : undefined;
+    if (!owner?.linked_note_ids.includes(node.parent_note_id)) {
+      delete node.parent_note_id;
+      if (owner?.is_group) node.parent_id = null;
+    }
   }
 
   for (const flow of normalized.__SYSTEM_FLOWS__) {

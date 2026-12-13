@@ -32,6 +32,11 @@ assert.ok(!capabilities.permissions.includes("core:window:allow-set-focus"));
 assert.ok(!capabilities.permissions.includes("core:webview:allow-set-webview-focus"));
 console.log("PASS no native focus commands or unnecessary focus permissions");
 
+assert.match(component, /canPanMapWithSpace\(\{\s*windowFocused: document\.hasFocus\(\)/,
+  "Space should use the current WebView focus even when the native parent reports false at startup");
+assert.ok(component.includes("onpointerdowncapture={trackPointerPosition}"),
+  "the first map click should establish pointer position even if a card stops propagation");
+
 const mapRect = { left: 60, top: 120, right: 1100, bottom: 850 };
 assert.equal(isPointerInsideMap({x:300,y:370},mapRect),true);
 assert.equal(isPointerInsideMap({x:60,y:120},mapRect),true);

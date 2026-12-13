@@ -18,6 +18,7 @@ import type {
   ItemType,
   NoteLink,
   NoteDocument,
+  NoteTask,
   ItemImage,
   Link,
   LinkFormInput,
@@ -37,6 +38,7 @@ import {
   getFlowById,
   getCategoryPathIds,
   getFlatCategoryEntries,
+  replaceCategoryLink,
   getItemCategoryId,
   getQuickTextGroups,
   getQuickTextGroupSortOrder,
@@ -49,14 +51,19 @@ import {
   normalizeItemImages,
   normalizeNoteLinks,
   normalizeNoteDocuments,
+  normalizeNoteTasks,
   normalizeLink,
   normalizeLinks,
   syncLegacyQuickTextGroupId,
 } from "$lib/utils/categoryUtils";
 import { removeQuickTextGroupMembership } from "$lib/utils/quickTextGrouping";
-import { normalizeNoteTags } from "$lib/utils/noteTags";
+import { normalizeNoteTags, updateNotesTags, type NoteTagChanges } from "$lib/utils/noteTags";
 import { applyConceptReparent } from "$lib/utils/conceptReparent";
 import { moveNoteLink } from "$lib/utils/conceptNoteRelations";
+import { setMapArchiveOffset, setMapNotesArchived } from "$lib/utils/conceptMapArchive";
+import { dissolveConceptGroup, type GroupNoteDestination } from "$lib/utils/conceptGroupDissolution";
+import { CATEGORY_ROOT_TARGET, pasteMapSelection, type MapClipboard, type MapElementPosition } from "$lib/utils/conceptMapSelection";
+import { DEFAULT_MAP_ROOT_POSITION, type MapPoint } from "$lib/utils/conceptMapViewport";
 import { deleteNoteEverywhere } from "$lib/utils/conceptNoteDeletion";
 import {
   DEFAULT_HOME_TEXT,
@@ -77,12 +84,14 @@ export const appState = $state({
   navigationHistory: [] as NavigationSnapshot[],
   expandedCategoryIds: [] as string[],
   sidebarWidth: 240,
+  homeDestination: "welcome",
   editingCategoryId: null as string | null,
   editingItemIndex: null as number | null,
 });
 
 const EXPANDED_CATEGORY_IDS_STORAGE_KEY = "clusiv-data:expanded-category-ids";
 const SIDEBAR_WIDTH_STORAGE_KEY = "clusiv-data:sidebar-width";
+const HOME_DESTINATION_STORAGE_KEY = "clusiv-data:home-destination";
 
 export const DEFAULT_SIDEBAR_WIDTH = 240;
 export const MIN_SIDEBAR_WIDTH = 208;
@@ -113,6 +122,19 @@ interface FrontendLogEvent {
 
 interface NavigationOptions {
   recordHistory?: boolean;
+}
+
+export const HOME_PAGES = [
+  { value: "welcome", label: "Bienvenida", open: showWelcome },
+  { value: "board", label: "Categorías", open: (options: NavigationOptions) => showBoard("gallery", null, options) },
+  { value: "flows", label: "Flujos", open: showFlows },
+  { value: "quick-texts", label: "Textos Rápidos", open: showQuickTexts },
+  { value: "transcription", label: "Transcribir audio", open: showTranscription },
+  { value: "search", label: "Buscar", open: showSearch },
+];
+
+export function categoryHomeDestination(categoryId: string): string {
+  return `category:${categoryId}`;
 }
 
 interface OpenItemEditorOptions {
@@ -357,6 +379,7 @@ function normalizeItemFormInput(input: ItemFormInput): ItemFormInput {
     tags: input.type === "note" ? normalizeNoteTags(input.tags) : [],
     links: input.type === "note" && input.links !== undefined ? normalizeNoteLinks(input.links) : undefined,
     documents: input.type === "note" && input.documents !== undefined ? normalizeNoteDocuments(input.documents) : undefined,
+    noteTasks: input.type === "note" && input.noteTasks !== undefined ? normalizeNoteTasks(input.noteTasks) : undefined,
   };
 }
 
@@ -1461,6 +1484,40 @@ export function showWelcome(options: NavigationOptions = {}): void {
   });
 }
 
+export function getHomeDestination(): string {
+  return resolveHomeDestination(appState.homeDestination) ? appState.homeDestination : "welcome";
+}
+
+function resolveHomeDestination(destination: string): ((options: NavigationOptions) => void) | undefined {
+  const page = HOME_PAGES.find(page => page.value === destination);
+  if (page) return page.open;
+  if (!destination.startsWith("category:")) return;
+
+  const categoryId = destination.slice("category:".length);
+  if (appState.appData && Object.hasOwn(appState.appData.__SYSTEM_CATEGORIES__, categoryId)) {
+    return options => selectCategory(categoryId, options);
+  }
+}
+
+export function setHomeDestination(destination: string): void {
+  if (!resolveHomeDestination(destination)) throw new Error("Elige una página de inicio disponible.");
+  window.localStorage.setItem(HOME_DESTINATION_STORAGE_KEY, destination);
+  appState.homeDestination = destination;
+}
+
+export function showHome(options: NavigationOptions = {}): void {
+  const open = resolveHomeDestination(appState.homeDestination) ?? showWelcome;
+  open(options);
+}
+
+function restoreHomeDestination(): void {
+  try {
+    appState.homeDestination = window.localStorage.getItem(HOME_DESTINATION_STORAGE_KEY) ?? "welcome";
+  } catch {
+    appState.homeDestination = "welcome";
+  }
+}
+
 export function showLogs(options: NavigationOptions = {}): void {
   navigate(
     {
@@ -1590,6 +1647,7 @@ export async function initializeApp(): Promise<void> {
   appState.navigationHistory = [];
   restoreExpandedCategoryIds(data);
   restoreSidebarWidth();
+  restoreHomeDestination();
 
   try {
     await createBackup(false);
@@ -1606,7 +1664,7 @@ export async function initializeApp(): Promise<void> {
     // Ignore automatic backup failures to preserve first-run UX.
   }
 
-  showWelcome({ recordHistory: false });
+  showHome({ recordHistory: false });
   logClientEvent({
     source: "appState",
     action: "initialize_app_completed",
@@ -1628,6 +1686,18 @@ export async function mutateAppData(
   const normalized = setAppData(draft);
   await persistData();
   return normalized;
+}
+
+async function saveAppDataChange(mutator: (draft: AppData) => void): Promise<void> {
+  const previous = getAppDataSnapshot();
+  const save = mutateAppData(mutator);
+  const updated = appState.appData;
+  try {
+    await save;
+  } catch (error) {
+    if (updated === appState.appData) setAppData(previous);
+    throw error;
+  }
 }
 
 export async function saveHomeText(text: string): Promise<void> {
@@ -1925,6 +1995,7 @@ export async function updateLink(
   categoryId: string,
   linkIndex: number,
   input: LinkFormInput,
+  destinationId = categoryId,
 ): Promise<void> {
   const currentData = requireAppData();
   const existingLink = currentData.__SYSTEM_CATEGORIES__[categoryId]?.links[linkIndex];
@@ -1960,27 +2031,13 @@ export async function updateLink(
   });
 
   try {
-    await mutateAppData((draft) => {
-      const category = draft.__SYSTEM_CATEGORIES__[categoryId];
-      if (!category) {
-        throw new Error("La categorÃ­a no existe.");
-      }
-
-      if (linkIndex < 0 || linkIndex >= category.links.length) {
-        throw new Error("No se encontrÃ³ el enlace.");
-      }
-
-      category.links = category.links.map((link, index) =>
-        index === linkIndex
-          ? {
-              ...link,
-              title: normalizedTitle,
-              url: normalizedUrl,
-              images: normalizedImages,
-              comments: normalizedComments,
-            }
-          : link,
-      );
+    await saveAppDataChange((draft) => {
+      replaceCategoryLink(draft, categoryId, linkIndex, destinationId, {
+        title: normalizedTitle,
+        url: normalizedUrl,
+        images: normalizedImages,
+        comments: normalizedComments,
+      });
     });
 
     logClientEvent({
@@ -3210,11 +3267,66 @@ export async function updateConceptNotes(id: string, noteIds: string[]): Promise
 }
 
 export interface ConceptNoteInput {
+  categoryId?: string;
   title: string;
   comment: string;
   links: NoteLink[];
   documents: NoteDocument[];
   images: ItemImage[];
+  noteTasks: NoteTask[];
+  tags?: string[];
+}
+
+export async function updateMapElementPositions(categoryId: string, positions: readonly MapElementPosition[]): Promise<void> {
+  await mutateAppData((draft) => {
+    const category = draft.__SYSTEM_CATEGORIES__[categoryId];
+    if (!category || category.parent_id !== null) throw new Error("El mapa ya no está disponible.");
+    const nodes = new Map(draft.__SYSTEM_CONCEPT_NODES__
+      .filter(node => node.category_id === categoryId).map(node => [node.id, node]));
+    for (const { conceptId, noteId, x, y } of positions) {
+      if (!Number.isFinite(x) || !Number.isFinite(y)) throw new Error("Coordenadas inválidas.");
+      const position = { x: Math.round(x), y: Math.round(y) };
+      if (conceptId === CATEGORY_ROOT_TARGET && !noteId) {
+        if (position.x === DEFAULT_MAP_ROOT_POSITION.x && position.y === DEFAULT_MAP_ROOT_POSITION.y) {
+          delete category.map_root_position;
+        } else {
+          category.map_root_position = position;
+        }
+        continue;
+      }
+      const node = nodes.get(conceptId);
+      if (!node || (noteId && !node.linked_note_ids.includes(noteId))) {
+        throw new Error("Un elemento seleccionado ya no está en el mapa.");
+      }
+      if (noteId) node.note_positions[noteId] = position;
+      else node.position = position;
+    }
+  });
+}
+
+export async function duplicateMapSelection(categoryId: string, clipboard: MapClipboard, offset: { x: number; y: number }): Promise<string[]> {
+  let keys: string[] = [];
+  await mutateAppData((draft) => {
+    const category = draft.__SYSTEM_CATEGORIES__[categoryId];
+    if (!category || category.parent_id !== null) throw new Error("El mapa ya no está disponible.");
+    keys = pasteMapSelection(clipboard, categoryId, draft.__SYSTEM_CONCEPT_NODES__, draft.__SYSTEM_TASKS__,
+      offset, generateItemId, () => `concept-${crypto.randomUUID()}`);
+  });
+  return keys;
+}
+
+export async function archiveMapNotes(
+  categoryId: string, keys: readonly string[], archived: boolean,
+  positions: readonly MapElementPosition[] = [],
+): Promise<void> {
+  await saveAppDataChange(draft => {
+    if (!draft.__SYSTEM_CATEGORIES__[categoryId]) throw new Error("El mapa ya no está disponible.");
+    setMapNotesArchived(draft.__SYSTEM_CONCEPT_NODES__, categoryId, keys, archived, positions);
+  });
+}
+
+export async function updateMapArchiveOffset(categoryId: string, ownerKey: string, offset: MapPoint): Promise<void> {
+  await saveAppDataChange(draft => setMapArchiveOffset(draft, categoryId, ownerKey, offset));
 }
 
 /**
@@ -3224,32 +3336,40 @@ export interface ConceptNoteInput {
 export async function createMapNoteNode(input: {
   categoryId: string;
   parentId: string | null;
+  parentNoteId?: string;
   color?: string;
+  position?: MapPoint;
   note: ConceptNoteInput;
 }): Promise<string> {
   const nodeId = `concept-${crypto.randomUUID()}`;
   const noteId = generateItemId();
-  await mutateAppData((draft) => {
+  await saveAppDataChange((draft) => {
     const category = draft.__SYSTEM_CATEGORIES__[input.categoryId];
     if (!category || category.parent_id !== null) {
       throw new Error("Solo las categorías principales tienen mapa.");
     }
-    if (input.parentId && !draft.__SYSTEM_CONCEPT_NODES__.some((node) =>
-      node.id === input.parentId && node.category_id === input.categoryId)) {
+    const parent = draft.__SYSTEM_CONCEPT_NODES__.find(node =>
+      node.id === input.parentId && node.category_id === input.categoryId);
+    if (input.parentId && !parent) {
       throw new Error("La nota padre ya no existe.");
+    }
+    if (input.parentNoteId && !parent?.linked_note_ids.includes(input.parentNoteId)) {
+      throw new Error("La nota padre ya no está vinculada al mapa.");
     }
     const title = input.note.title.trim() || "Nota sin título";
     draft.__SYSTEM_TASKS__.push({
       id: noteId, title, comment: input.note.comment.trim(),
       type: "note", done: false, category_id: input.categoryId,
-      tags: [], images: normalizeItemImages(input.note.images),
+      tags: normalizeNoteTags(input.note.tags), images: normalizeItemImages(input.note.images),
       links: normalizeNoteLinks(input.note.links),
       documents: normalizeNoteDocuments(input.note.documents),
+      note_tasks: normalizeNoteTasks(input.note.noteTasks),
     });
     draft.__SYSTEM_CONCEPT_NODES__.push({
       id: nodeId, category_id: input.categoryId, parent_id: input.parentId,
+      parent_note_id: input.parentNoteId,
       title, color: input.color ?? "emerald", icon: "FileText",
-      primary_note_id: noteId, linked_note_ids: [], position: null,
+      primary_note_id: noteId, linked_note_ids: [], position: input.position ?? null,
       width: null, note_positions: {},
     });
   });
@@ -3257,20 +3377,66 @@ export async function createMapNoteNode(input: {
 }
 
 /** Save note and map connection together, so an interruption cannot orphan it. */
-export async function createNoteOnConcept(conceptId: string, input: ConceptNoteInput): Promise<string> {
+export async function saveConceptGroup(categoryId: string, title: string, memberKeys: string[], groupId?: string, positions: MapElementPosition[] = []): Promise<void> {
+  await mutateAppData(draft => {
+    const nodes = draft.__SYSTEM_CONCEPT_NODES__.filter(node => node.category_id === categoryId);
+    const validKeys = new Set(nodes.filter(node => !node.is_group).map(node => node.id));
+    for (const node of nodes) for (const noteId of node.linked_note_ids) validKeys.add(node.id + "::" + noteId);
+    const members = [...new Set(memberKeys)].filter(key => validKeys.has(key));
+    if (!title.trim() || !members.length) throw new Error("Escribe un nombre y selecciona al menos una nota.");
+    for (const position of positions) {
+      if (!position.noteId || !members.includes(position.conceptId + "::" + position.noteId)) continue;
+      const owner = nodes.find(node => node.id === position.conceptId);
+      if (owner && Number.isFinite(position.x) && Number.isFinite(position.y)) {
+        owner.note_positions[position.noteId] = { x: Math.round(position.x), y: Math.round(position.y) };
+      }
+    }
+    if (groupId) {
+      const group = nodes.find(node => node.id === groupId);
+      if (!group) throw new Error("El grupo ya no existe.");
+      group.group_member_keys = members;
+      group.group_title = title.trim();
+    } else {
+      draft.__SYSTEM_CONCEPT_NODES__.push({
+        id: "concept-" + crypto.randomUUID(), category_id: categoryId, title: title.trim(),
+        group_title: title.trim(), is_group: true, group_member_keys: members,
+        parent_id: null, primary_note_id: null, color: "violet", icon: "Layers",
+        linked_note_ids: [], group_note_ids: [], note_positions: {}, position: null, width: null,
+      });
+    }
+  });
+}
+
+export async function ungroupConcepts(
+  categoryId: string,
+  groupId: string,
+  destinations: ReadonlyMap<string, GroupNoteDestination>,
+  positions: readonly MapElementPosition[],
+): Promise<void> {
+  await saveAppDataChange(draft => {
+    draft.__SYSTEM_CONCEPT_NODES__ = dissolveConceptGroup(
+      draft.__SYSTEM_CONCEPT_NODES__, draft.__SYSTEM_TASKS__, categoryId,
+      groupId, destinations, positions, () => "concept-" + crypto.randomUUID(),
+    );
+  });
+}
+
+export async function createNoteOnConcept(conceptId: string, input: ConceptNoteInput, appliesToGroup = false): Promise<string> {
   const noteId = generateItemId();
-  await mutateAppData((draft) => {
+  await saveAppDataChange((draft) => {
     const concept = draft.__SYSTEM_CONCEPT_NODES__.find((node) => node.id === conceptId);
     if (!concept) throw new Error("Concepto no encontrado.");
     draft.__SYSTEM_TASKS__.push({
       id: noteId, title: input.title.trim() || "Nota sin título",
       comment: input.comment.trim(), type: "note", done: false,
-      category_id: concept.category_id, tags: [],
+      category_id: concept.category_id, tags: normalizeNoteTags(input.tags),
       images: normalizeItemImages(input.images),
       links: normalizeNoteLinks(input.links),
       documents: normalizeNoteDocuments(input.documents),
+      note_tasks: normalizeNoteTasks(input.noteTasks),
     });
     concept.linked_note_ids.push(noteId);
+    if (appliesToGroup) (concept.group_note_ids ??= []).push(noteId);
   });
   return noteId;
 }
@@ -3283,9 +3449,13 @@ export async function deleteConceptNote(noteId: string): Promise<void> {
 }
 
 export async function updateConceptNote(noteId: string, input: ConceptNoteInput): Promise<void> {
-  await mutateAppData((draft) => {
+  await saveAppDataChange((draft) => {
     const note = draft.__SYSTEM_TASKS__.find((item) => item.id === noteId && item.type === "note");
     if (!note) throw new Error("La nota ya no existe.");
+    if (input.categoryId !== undefined) {
+      if (!getCategory(draft, input.categoryId)) throw new Error("La categoría ya no existe.");
+      note.category_id = input.categoryId;
+    }
     note.title = input.title.trim() || "Nota sin título";
     for (const node of draft.__SYSTEM_CONCEPT_NODES__) {
       if (node.primary_note_id === noteId) node.title = note.title;
@@ -3294,6 +3464,41 @@ export async function updateConceptNote(noteId: string, input: ConceptNoteInput)
     note.images = normalizeItemImages(input.images);
     note.links = normalizeNoteLinks(input.links);
     note.documents = normalizeNoteDocuments(input.documents);
+    note.note_tasks = normalizeNoteTasks(input.noteTasks);
+    if (input.tags !== undefined) note.tags = normalizeNoteTags(input.tags);
+  });
+}
+
+export async function createNoteTag(name: string): Promise<void> {
+  const tag = normalizeNoteTags([name])[0];
+  if (!tag) throw new Error("Escribe un nombre para la etiqueta.");
+  await saveAppDataChange(draft => {
+    draft.__SYSTEM_NOTE_TAGS__ = normalizeNoteTags([...(draft.__SYSTEM_NOTE_TAGS__ ?? []), tag], Infinity);
+  });
+}
+
+export async function setNotesTags(noteIds: readonly string[], changes: NoteTagChanges): Promise<void> {
+  await saveAppDataChange(draft => {
+    draft.__SYSTEM_TASKS__ = updateNotesTags(draft.__SYSTEM_TASKS__, noteIds, changes);
+  });
+}
+
+export async function deleteNoteTag(name: string): Promise<void> {
+  const key = name.toLocaleLowerCase();
+  await saveAppDataChange(draft => {
+    draft.__SYSTEM_NOTE_TAGS__ = (draft.__SYSTEM_NOTE_TAGS__ ?? []).filter(tag => tag.toLocaleLowerCase() !== key);
+    for (const note of draft.__SYSTEM_TASKS__) {
+      if (note.type === "note") note.tags = note.tags.filter(tag => tag.toLocaleLowerCase() !== key);
+    }
+  });
+}
+
+export async function setNoteTaskDone(noteId: string, taskId: string, done: boolean): Promise<void> {
+  await saveAppDataChange(draft => {
+    const note = draft.__SYSTEM_TASKS__.find(item => item.type === "note" && item.id === noteId);
+    const task = note?.note_tasks.find(task => task.id === taskId);
+    if (!task) throw new Error("La tarea ya no existe.");
+    task.done = done;
   });
 }
 
@@ -3347,7 +3552,7 @@ export async function saveItem(
   });
 
   try {
-    await mutateAppData((draft) => {
+    await saveAppDataChange((draft) => {
       if (editingIndex !== null && editingIndex >= 0 && draft.__SYSTEM_TASKS__[editingIndex]) {
         const current = draft.__SYSTEM_TASKS__[editingIndex];
         draft.__SYSTEM_TASKS__[editingIndex] = {
@@ -3358,6 +3563,7 @@ export async function saveItem(
           images,
           links: normalizedInput.links ?? current.links,
           documents: normalizedInput.documents ?? current.documents,
+          note_tasks: normalizedInput.type === "note" ? normalizedInput.noteTasks ?? current.note_tasks : [],
           tags,
           type: normalizedInput.type,
           category_id: normalizedInput.categoryId,
@@ -3372,6 +3578,7 @@ export async function saveItem(
         images,
         links: normalizedInput.links ?? [],
         documents: normalizedInput.documents ?? [],
+        note_tasks: normalizedInput.noteTasks ?? [],
         tags,
         type: normalizedInput.type,
         done: false,

@@ -8,7 +8,7 @@ use tauri::{command, State};
 use uuid::Uuid;
 
 use crate::logging::{AppLoggerState, LogLevel};
-use crate::models::item::{NoteLink, NoteDocument};
+use crate::models::item::{NoteDocument, NoteLink, NoteTask};
 use crate::models::{
     AppData, Category, ConceptNode, Flow, FlowEdge, FlowNode, FlowPosition, Item, ItemImage, ItemType, Link,
     QuickText, QuickTextGroup, DEFAULT_HOME_TEXT, GENERAL_CATEGORY_ID, GENERAL_CATEGORY_NAME,
@@ -25,6 +25,7 @@ const QUICK_TEXTS_KEY: &str = "__SYSTEM_QUICK_TEXTS__";
 const QUICK_TEXT_GROUPS_KEY: &str = "__SYSTEM_QUICK_TEXT_GROUPS__";
 const SCHEMA_VERSION_KEY: &str = "__SCHEMA_VERSION__";
 const TASKS_KEY: &str = "__SYSTEM_TASKS__";
+const NOTE_TAGS_KEY: &str = "__SYSTEM_NOTE_TAGS__";
 
 /// Export a user-selected attachment from the note editor. File contents
 /// are never fetched from a URL; the UI sends only local, size-limited bytes.
@@ -296,6 +297,7 @@ fn normalize_data(raw: Value) -> (AppData, bool) {
         .remove(CATEGORIES_KEY)
         .unwrap_or_else(|| Value::Object(Map::new()));
     let home_text = normalize_home_text(root.remove(HOME_TEXT_KEY), &mut changed);
+    let note_tags_value = root.remove(NOTE_TAGS_KEY);
     let quick_texts_value = match root.remove(QUICK_TEXTS_KEY) {
         Some(value) => value,
         None => {
@@ -391,6 +393,17 @@ fn normalize_data(raw: Value) -> (AppData, bool) {
     }
 
     let mut tasks = parse_items(tasks_value, &mut changed);
+    let mut note_tags = normalize_tag_names(note_tags_value, usize::MAX, &mut changed);
+    let mut known_tags: HashSet<String> = note_tags.iter().map(|tag| tag.to_lowercase()).collect();
+    for item in &tasks {
+        if !matches!(item.item_type, ItemType::Note) { continue; }
+        for tag in &item.tags {
+            if known_tags.insert(tag.to_lowercase()) {
+                note_tags.push(tag.clone());
+                changed = true;
+            }
+        }
+    }
     for item in &mut tasks {
         if !valid_category_ids.contains(&item.category_id) {
             item.category_id = GENERAL_CATEGORY_ID.to_string();
@@ -489,8 +502,25 @@ fn normalize_data(raw: Value) -> (AppData, bool) {
         if node.icon.is_empty() { node.icon = "Layers".to_string(); changed = true; }
         let old_count = node.note_positions.len();
         let linked: HashSet<_> = node.linked_note_ids.iter().cloned().collect();
+        let group_ids = dedupe_string_values(std::mem::take(&mut node.group_note_ids), &mut changed);
+        node.group_note_ids = filter_known_note_ids(group_ids, &linked, &mut changed);
+        let archived_ids = dedupe_string_values(std::mem::take(&mut node.archived_note_ids), &mut changed);
+        node.archived_note_ids = filter_known_note_ids(archived_ids, &linked, &mut changed);
         node.note_positions.retain(|note_id, _| linked.contains(note_id));
         if node.note_positions.len() != old_count { changed = true; }
+    }
+
+    let linked_parents: HashMap<_, _> = concept_nodes.iter()
+        .map(|node| (node.id.clone(), (node.is_group, node.linked_note_ids.clone())))
+        .collect();
+    for node in &mut concept_nodes {
+        let Some(note_id) = &node.parent_note_id else { continue };
+        let owner = node.parent_id.as_ref().and_then(|id| linked_parents.get(id));
+        if !owner.is_some_and(|(_, note_ids)| note_ids.contains(note_id)) {
+            node.parent_note_id = None;
+            if owner.is_some_and(|(is_group, _)| *is_group) { node.parent_id = None; }
+            changed = true;
+        }
     }
 
     for flow in &mut flows {
@@ -543,6 +573,7 @@ fn normalize_data(raw: Value) -> (AppData, bool) {
             home_text,
             categories,
             tasks,
+            note_tags,
             quick_texts,
             quick_text_groups,
             flows,
@@ -784,7 +815,27 @@ fn category_from_value(category_id: String, value: Value, changed: &mut bool) ->
     let links = links_value(map.remove("links"), changed);
     let notes = string_value(map.remove("notes"), "", changed);
 
-    build_category(id, name, parent_id, icon, links, notes)
+    let mut category = build_category(id, name, parent_id, icon, links, notes);
+    category.map_root_position = match map.remove("map_root_position") {
+        Some(value @ Value::Object(_)) => Some(flow_position_from_value(Some(value), changed)),
+        Some(Value::Null) | None => None,
+        Some(_) => {
+            *changed = true;
+            None
+        }
+    };
+    category.map_archive_offsets = match map.remove("map_archive_offsets") {
+        Some(Value::Object(offsets)) => offsets.into_iter().filter_map(|(key, value)| {
+            if key.trim().is_empty() { *changed = true; return None; }
+            match value {
+                value @ Value::Object(_) => Some((key, flow_position_from_value(Some(value), changed))),
+                _ => { *changed = true; None },
+            }
+        }).collect(),
+        Some(Value::Null) | None => HashMap::new(),
+        Some(_) => { *changed = true; HashMap::new() },
+    };
+    category
 }
 
 fn item_from_value(value: Value, changed: &mut bool) -> Item {
@@ -797,6 +848,7 @@ fn item_from_value(value: Value, changed: &mut bool) -> Item {
             images: Vec::new(),
             links: Vec::new(),
             documents: Vec::new(),
+            note_tasks: Vec::new(),
             tags: Vec::new(),
             item_type: ItemType::Task,
             done: false,
@@ -812,6 +864,7 @@ fn item_from_value(value: Value, changed: &mut bool) -> Item {
     let documents = note_documents_value(map.remove("documents"), changed);
     let tags = normalize_item_tags(map.remove("tags"), changed);
     let item_type = item_type_value(map.remove("type"), changed);
+    let note_tasks = note_tasks_value(map.remove("note_tasks"), changed);
     let done = bool_value(map.remove("done"), false, changed);
     let category_id = string_value(map.remove("category_id"), GENERAL_CATEGORY_ID, changed);
 
@@ -827,6 +880,7 @@ fn item_from_value(value: Value, changed: &mut bool) -> Item {
         images,
         links: if matches!(item_type, ItemType::Note) { links } else { Vec::new() },
         documents: if matches!(item_type, ItemType::Note) { documents } else { Vec::new() },
+        note_tasks: if matches!(item_type, ItemType::Note) { note_tasks } else { Vec::new() },
         tags: if matches!(item_type, ItemType::Note) { tags } else { Vec::new() },
         item_type,
         done,
@@ -849,6 +903,8 @@ fn build_category(
         icon,
         links,
         notes,
+        map_root_position: None,
+        map_archive_offsets: HashMap::new(),
     }
 }
 
@@ -966,14 +1022,19 @@ fn string_array_value(value: Option<Value>, changed: &mut bool) -> Vec<String> {
 }
 
 fn normalize_item_tags(value: Option<Value>, changed: &mut bool) -> Vec<String> {
+    normalize_tag_names(value, 30, changed)
+}
+
+fn normalize_tag_names(value: Option<Value>, limit: usize, changed: &mut bool) -> Vec<String> {
     let mut seen = HashSet::new();
     let mut result = Vec::new();
     for entry in string_array_value(value, changed) {
         let tag = entry.split_whitespace().collect::<Vec<_>>().join(" ");
         let tag: String = tag.chars().take(48).collect();
+        if tag != entry { *changed = true; }
         if tag.is_empty() || !seen.insert(tag.to_lowercase()) { *changed = true; continue; }
         result.push(tag);
-        if result.len() == 30 { break; }
+        if result.len() == limit { break; }
     }
     result
 }
@@ -1196,6 +1257,50 @@ fn note_documents_value(value: Option<Value>, changed: &mut bool) -> Vec<NoteDoc
     }).collect()
 }
 
+fn note_tasks_value(value: Option<Value>, changed: &mut bool) -> Vec<NoteTask> {
+    let Some(value) = value else {
+        return Vec::new();
+    };
+    let Value::Array(values) = value else {
+        *changed = true;
+        return Vec::new();
+    };
+    let mut seen = HashSet::new();
+    values
+        .into_iter()
+        .enumerate()
+        .filter_map(|(index, value)| {
+            let Value::Object(mut entry) = value else {
+                *changed = true;
+                return None;
+            };
+            let raw_title = string_value(entry.remove("title"), "", changed);
+            let title = raw_title.trim();
+            if title.is_empty() {
+                *changed = true;
+                return None;
+            }
+            *changed |= title != raw_title;
+            let id = string_value(entry.remove("id"), "", changed);
+            let id = if id.trim().is_empty() {
+                *changed = true;
+                format!("note-task-{index}")
+            } else {
+                id
+            };
+            if !seen.insert(id.clone()) {
+                *changed = true;
+                return None;
+            }
+            Some(NoteTask {
+                id,
+                title: title.to_owned(),
+                done: bool_value(entry.remove("done"), false, changed),
+            })
+        })
+        .collect()
+}
+
 fn link_from_value(value: Value, changed: &mut bool) -> Link {
     let Value::Object(mut map) = value else {
         *changed = true;
@@ -1357,10 +1462,21 @@ fn parse_concept_nodes(value: Value, changed: &mut bool) -> Vec<ConceptNode> {
             id: string_value(map.remove("id"), "", changed),
             category_id: string_value(map.remove("category_id"), "", changed),
             parent_id: flow_category_id_value(map.remove("parent_id"), changed),
+            parent_note_id: map.remove("parent_note_id")
+                .and_then(|value| flow_category_id_value(Some(value), changed)),
             title: string_value(map.remove("title"), "", changed),
             color: string_value(map.remove("color"), "emerald", changed),
             icon: string_value(map.remove("icon"), "Layers", changed),
             linked_note_ids: string_array_value(map.remove("linked_note_ids"), changed),
+            archived: map.remove("archived").and_then(|value| value.as_bool()).unwrap_or(false),
+            archived_note_ids: map.remove("archived_note_ids")
+                .map(|value| string_array_value(Some(value), changed)).unwrap_or_default(),
+            group_note_ids: map.remove("group_note_ids")
+                .map(|value| string_array_value(Some(value), changed)).unwrap_or_default(),
+            is_group: map.remove("is_group").and_then(|value| value.as_bool()).unwrap_or(false),
+            group_member_keys: map.remove("group_member_keys").filter(Value::is_array)
+                .map(|value| string_array_value(Some(value), changed)),
+            group_title: map.remove("group_title").and_then(|value| value.as_str().map(str::to_owned)),
             primary_note_id: flow_category_id_value(map.remove("primary_note_id"), changed),
             position: match map.remove("position") {
                 Some(Value::Object(map)) => Some(flow_position_from_value(Some(Value::Object(map)), changed)),
@@ -1551,6 +1667,33 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+
+    #[test]
+    fn note_tag_catalog_survives_roundtrip_without_assignments() {
+        let mut data = AppData::default_data();
+        data.note_tags = (0..45).map(|i| format!("Etiqueta {i}")).collect();
+        let (normalized, _) = normalize_data(serde_json::to_value(&data).unwrap());
+        assert_eq!(normalized.note_tags, data.note_tags);
+        let restored: AppData = serde_json::from_str(&serde_json::to_string(&normalized).unwrap()).unwrap();
+        assert_eq!(restored.note_tags.len(), 45);
+        assert!(restored.tasks.is_empty());
+    }
+
+    #[test]
+    fn note_tag_catalog_migrates_existing_notes_and_deduplicates() {
+        let mut raw = serde_json::to_value(AppData::default_data()).unwrap();
+        raw[NOTE_TAGS_KEY] = json!(["  Trading  ", "trading", "Nueva", ""]);
+        raw[TASKS_KEY] = json!([
+            { "id": "a", "title": "A", "type": "note", "category_id": "general", "tags": ["TRADING", "IA"] },
+            { "id": "b", "title": "B", "type": "task", "category_id": "general", "tags": ["Ignorar"] }
+        ]);
+        let (normalized, _) = normalize_data(raw.clone());
+        assert_eq!(normalized.note_tags, vec!["Trading", "Nueva", "IA"]);
+        assert_eq!(normalized.tasks[0].tags, vec!["TRADING", "IA"]);
+        raw.as_object_mut().unwrap().remove(NOTE_TAGS_KEY);
+        let (migrated, _) = normalize_data(raw);
+        assert_eq!(migrated.note_tags, vec!["TRADING", "IA"]);
+    }
 
     #[test]
     fn normalize_data_moves_invalid_parent_and_task_to_general() {
@@ -2309,8 +2452,8 @@ mod tests {
                 { "id": "task_b", "title": "Pendiente", "comment": "", "type": "task", "done": false, "category_id": "general", "tags": [], "images": [] }
             ],
             "__SYSTEM_CONCEPT_NODES__": [
-                { "id": "c1", "category_id": "research", "parent_id": null, "title": "Concepto", "color": "teal", "icon": "Layers", "linked_note_ids": ["note_a", "note_a", "task_b", "missing"] },
-                { "id": "c2", "category_id": "research", "parent_id": "c1", "title": "Subconcepto", "color": "amber", "icon": "Layers", "linked_note_ids": ["note_a"], "position": { "x": -325, "y": 1480 }, "width": 415,
+                { "id": "c1", "category_id": "research", "parent_id": null, "title": "Concepto", "color": "teal", "icon": "Layers", "linked_note_ids": ["note_a", "note_a", "task_b", "missing"], "group_note_ids": ["note_a", "note_a", "missing"], "is_group": true, "group_member_keys": ["c2"], "group_title": "Mercados" },
+                { "id": "c2", "category_id": "research", "parent_id": "c1", "parent_note_id": "note_a", "title": "Subconcepto", "color": "amber", "icon": "Layers", "linked_note_ids": ["note_a"], "position": { "x": -325, "y": 1480 }, "width": 415,
                   "note_positions": {"note_a": {"x": 950, "y": 1250}, "missing": {"x": 250, "y": 300}}
                 }
             ],
@@ -2324,7 +2467,13 @@ mod tests {
         let (data, _) = normalize_data(raw);
         assert_eq!(data.concept_nodes.len(), 2);
         assert_eq!(data.concept_nodes[0].linked_note_ids, vec!["note_a".to_string()]);
+        assert_eq!(data.concept_nodes[0].group_note_ids, vec!["note_a".to_string()]);
+        assert!(data.concept_nodes[0].is_group);
+        assert_eq!(data.concept_nodes[0].group_member_keys, Some(vec!["c2".to_string()]));
+        assert_eq!(data.concept_nodes[0].group_title.as_deref(), Some("Mercados"));
         assert_eq!(data.concept_nodes[1].linked_note_ids, vec!["note_a".to_string()]);
+        assert!(data.concept_nodes[1].group_note_ids.is_empty());
+        assert_eq!(data.concept_nodes[1].parent_note_id.as_deref(), Some("note_a"));
         assert_eq!(data.concept_nodes[1].parent_id.as_deref(), Some("c1"));
         assert_eq!(data.concept_nodes[1].position.as_ref().map(|pos| (pos.x, pos.y)), Some((-325, 1480)));
         assert_eq!(data.concept_nodes[1].width, Some(415));
@@ -2345,6 +2494,51 @@ mod tests {
         assert_eq!(restored.concept_nodes, data.concept_nodes);
         assert_eq!(restored.tasks.len(), data.tasks.len());
         assert_eq!(restored.tasks[0], data.tasks[0]);
+    }
+
+    #[test]
+    fn concept_map_archives_survive_save_and_load() {
+        let mut raw = serde_json::to_value(AppData::default_data()).unwrap();
+        raw["__SYSTEM_CATEGORIES__"]["general"]["map_archive_offsets"] = json!({
+            "__category_root__": { "x": -320, "y": 185 },
+            "parent": { "x": 420, "y": -220 },
+            "parent::linked": { "x": -80, "y": -185 }
+        });
+        raw["__SYSTEM_TASKS__"] = json!([
+            { "id": "linked", "title": "Archived note", "type": "note", "category_id": "general" }
+        ]);
+        raw["__SYSTEM_CONCEPT_NODES__"] = json!([
+            { "id": "parent", "category_id": "general", "title": "Parent", "archived": true,
+              "linked_note_ids": ["linked"], "archived_note_ids": ["linked", "linked", "missing"],
+              "note_positions": { "linked": { "x": -250, "y": 420 } } },
+            { "id": "legacy", "category_id": "general", "title": "Legacy" }
+        ]);
+        let (data, _) = normalize_data(raw);
+        assert!(data.concept_nodes[0].archived);
+        assert_eq!(data.concept_nodes[0].archived_note_ids, vec!["linked".to_string()]);
+        assert!(!data.concept_nodes[1].archived);
+        assert!(data.concept_nodes[1].archived_note_ids.is_empty());
+        let stored = serde_json::to_value(&data).unwrap();
+        let (restored, _) = normalize_data(stored);
+        assert_eq!(restored.concept_nodes, data.concept_nodes);
+        assert_eq!(restored.tasks, data.tasks);
+        assert_eq!(restored.categories, data.categories);
+        assert_eq!(restored.categories["general"].map_archive_offsets["parent"], FlowPosition { x: 420, y: -220 });
+        assert_eq!(restored.categories["general"].map_archive_offsets.len(), 3);
+    }
+
+    #[test]
+    fn concept_map_root_position_survives_save_and_load() {
+        let mut data = AppData::default_data();
+        data.categories.get_mut(GENERAL_CATEGORY_ID).unwrap().map_root_position =
+            Some(FlowPosition { x: 180, y: -360 });
+
+        let stored = serde_json::to_value(&data).expect("serialize category root position");
+        let (restored, _) = normalize_data(stored);
+        assert_eq!(
+            restored.categories[GENERAL_CATEGORY_ID].map_root_position,
+            Some(FlowPosition { x: 180, y: -360 }),
+        );
     }
 
     #[test]
@@ -2381,6 +2575,32 @@ mod tests {
                 cursor = by_id.get(&id).cloned().flatten();
             }
         }
+    }
+
+    #[test]
+    fn note_tasks_survive_save_and_reload() {
+        let mut changed = false;
+        let note = item_from_value(json!({
+            "id": "note-1", "title": "Investigación", "type": "note", "category_id": "general",
+            "note_tasks": [
+                { "id": "first", "title": " Leer el informe ", "done": true },
+                { "id": "second", "title": "Revisar anexos" },
+                { "id": "second", "title": "Duplicada" },
+                { "id": "empty", "title": "  " }
+            ]
+        }), &mut changed);
+        assert!(changed);
+        assert_eq!(note.note_tasks.len(), 2);
+        assert_eq!(note.note_tasks[0].title, "Leer el informe");
+        assert!(note.note_tasks[0].done);
+        assert!(!note.note_tasks[1].done);
+
+        let saved = serde_json::to_value(&note).unwrap();
+        let decoded: Item = serde_json::from_value(saved.clone()).unwrap();
+        let mut changed = false;
+        assert_eq!(decoded, note);
+        assert_eq!(item_from_value(saved, &mut changed), note);
+        assert!(!changed);
     }
 
     #[test]

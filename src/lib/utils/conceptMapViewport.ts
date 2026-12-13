@@ -17,7 +17,40 @@ export function isMapPanShortcut(event: {
 }
 
 export interface MapPoint { x: number; y: number; }
+export const DEFAULT_MAP_ROOT_POSITION: Readonly<MapPoint> = { x: 650, y: 440 };
 export interface MapCamera { x: number; y: number; scale: number; }
+
+/** Fit measured content once it is stable, optionally waiting for resizing to stop. */
+export function scheduleConceptCameraFit(
+  readCamera: () => MapCamera | null,
+  applyCamera: (camera: MapCamera) => void,
+  requestFrame: (callback: FrameRequestCallback) => number = requestAnimationFrame,
+  cancelFrame: (id: number) => void = cancelAnimationFrame,
+  settleTime = 0,
+  shouldFit: () => boolean = () => true,
+): () => void {
+  let previous: MapCamera | null = null;
+  let stableSince = 0;
+  let frame: number;
+  const measure = (time: number): void => {
+    // Manual zoom can supersede a fit that was queued by a window resize.
+    if (!shouldFit()) return;
+    const next = readCamera();
+    if (next && previous && next.x === previous.x && next.y === previous.y && next.scale === previous.scale) {
+      if (time - stableSince >= settleTime) {
+        applyCamera(next);
+        return;
+      }
+    } else {
+      stableSince = time;
+    }
+    previous = next;
+    frame = requestFrame(measure);
+  };
+  frame = requestFrame(measure);
+  return () => cancelFrame(frame);
+}
+
 export interface MapBounds {
   left: number; top: number; right: number; bottom: number;
   width: number; height: number;
@@ -26,7 +59,7 @@ export interface MapBounds {
 /** Coordinates are in unscaled map units and are not limited to the viewport. */
 export function conceptBounds(
   positions: readonly (MapPoint & { width?: number; height?: number })[],
-  { centerX = 650, centerY = 440, centerWidth = 380, centerHeight = 145, margin = 65 } = {},
+  { centerX = DEFAULT_MAP_ROOT_POSITION.x, centerY = DEFAULT_MAP_ROOT_POSITION.y, centerWidth = 380, centerHeight = 145, margin = 65 } = {},
 ): MapBounds {
   let left = centerX - centerWidth / 2;
   let right = centerX + centerWidth / 2;
@@ -54,6 +87,7 @@ export function fitConceptCamera(
   viewportWidth: number,
   viewportHeight: number,
   padding = 24,
+  alignTop = false,
 ): MapCamera {
   const availableWidth = Math.max(1, viewportWidth - padding * 2);
   const availableHeight = Math.max(1, viewportHeight - padding * 2);
@@ -61,7 +95,7 @@ export function fitConceptCamera(
   return {
     scale,
     x: viewportWidth / 2 - (bounds.left + bounds.right) / 2 * scale,
-    y: viewportHeight / 2 - (bounds.top + bounds.bottom) / 2 * scale,
+    y: alignTop ? padding - bounds.top * scale : viewportHeight / 2 - (bounds.top + bounds.bottom) / 2 * scale,
   };
 }
 
@@ -82,7 +116,7 @@ export function zoomConceptCamera(
   };
 }
 
-/** Keep the exact same zoom and world-space center after a viewport resize. */
+/** Preserve focus during layout resizing; window changes can then request a full fit. */
 export function preserveConceptCameraOnResize(
   camera: MapCamera, oldWidth: number, oldHeight: number,
   newWidth: number, newHeight: number,

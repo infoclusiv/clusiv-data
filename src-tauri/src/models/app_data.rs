@@ -7,7 +7,7 @@ use super::{Category, Item};
 pub const GENERAL_CATEGORY_ID: &str = "general";
 pub const GENERAL_CATEGORY_NAME: &str = "General";
 pub const DEFAULT_HOME_TEXT: &str = "Sigue avanzando, un paso a la vez.";
-pub const SCHEMA_VERSION: u32 = 20;
+pub const SCHEMA_VERSION: u32 = 23;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
 pub struct QuickText {
@@ -51,6 +51,8 @@ pub struct ConceptNode {
     pub category_id: String,
     #[serde(default)]
     pub parent_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent_note_id: Option<String>,
     #[serde(default)]
     pub title: String,
     #[serde(default)]
@@ -59,6 +61,18 @@ pub struct ConceptNode {
     pub icon: String,
     #[serde(default)]
     pub linked_note_ids: Vec<String>,
+    #[serde(default)]
+    pub archived: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub archived_note_ids: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub group_note_ids: Vec<String>,
+    #[serde(default)]
+    pub is_group: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group_member_keys: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group_title: Option<String>,
     #[serde(default)]
     pub primary_note_id: Option<String>,
     #[serde(default)]
@@ -139,6 +153,8 @@ pub struct AppData {
     pub categories: HashMap<String, Category>,
     #[serde(rename = "__SYSTEM_TASKS__")]
     pub tasks: Vec<Item>,
+    #[serde(rename = "__SYSTEM_NOTE_TAGS__", default)]
+    pub note_tags: Vec<String>,
     #[serde(rename = "__SYSTEM_QUICK_TEXTS__", default)]
     pub quick_texts: Vec<QuickText>,
     #[serde(rename = "__SYSTEM_QUICK_TEXT_GROUPS__", default)]
@@ -169,6 +185,8 @@ impl AppData {
                 icon: "Carpeta".to_string(),
                 links: Vec::new(),
                 notes: String::new(),
+                map_root_position: None,
+                map_archive_offsets: HashMap::new(),
             },
         );
 
@@ -177,6 +195,7 @@ impl AppData {
             home_text: default_home_text(),
             categories,
             tasks: Vec::new(),
+            note_tags: Vec::new(),
             quick_texts: Vec::new(),
             quick_text_groups: Vec::new(),
             flows: Vec::new(),

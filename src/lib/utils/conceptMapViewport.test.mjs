@@ -1,7 +1,159 @@
 import assert from "node:assert/strict";
-import { conceptBounds, fitConceptCamera, zoomConceptCamera, preserveConceptCameraOnResize, isMapZoomShortcut, isMapPanShortcut } from "./conceptMapViewport.ts";
+import { conceptBounds, fitConceptCamera, scheduleConceptCameraFit, zoomConceptCamera, preserveConceptCameraOnResize, isMapZoomShortcut, isMapPanShortcut } from "./conceptMapViewport.ts";
 
 const equal = (x, y, epsilon = 1e-8) => assert.ok(Math.abs(x - y) < epsilon, `${x} !== ${y}`);
+
+function frameClock() {
+  const pending = new Map();
+  let id = 0;
+  let time = 0;
+  return {
+    request(callback) { pending.set(++id, callback); return id; },
+    cancel(id) { pending.delete(id); },
+    step(elapsed = 16) {
+      time += elapsed;
+      const callbacks = [...pending.values()];
+      pending.clear();
+      callbacks.forEach(callback => callback(time));
+    },
+    get pending() { return pending.size; },
+  };
+}
+
+{
+  const clock = frameClock();
+  const applied = [];
+  // The first paint uses estimated card heights; ResizeObserver then updates
+  // both card sizes and linked-note positions before the second frame.
+  let bounds = conceptBounds([{ x: 650, y: 1800, height: 1200 }]);
+  const measuredBounds = conceptBounds([{ x: 650, y: 700, height: 140 }]);
+  scheduleConceptCameraFit(() => fitConceptCamera(bounds, 1200, 800), camera => applied.push(camera), clock.request, clock.cancel);
+  clock.step();
+  assert.equal(applied.length, 0, "do not fit the initial estimates");
+  bounds = measuredBounds;
+  clock.step();
+  assert.equal(applied.length, 0, "wait for the new measurements to settle");
+  clock.step();
+  assert.deepEqual(applied, [fitConceptCamera(measuredBounds, 1200, 800)], "automatic fit must match the Centrar button after layout");
+  bounds = conceptBounds([{ x: -4000, y: 900 }]);
+  clock.step();
+  assert.equal(applied.length, 1, "later edits must preserve the camera");
+  assert.equal(clock.pending, 0);
+  console.log("PASS opening a map fits measured content once, without resetting zoom on edits");
+}
+
+{
+  const clock = frameClock();
+  const applied = [];
+  let ready = false;
+  const readCamera = () => ready ? fitConceptCamera(conceptBounds([]), 800, 600) : null;
+  const cancel = scheduleConceptCameraFit(readCamera, camera => applied.push(camera), clock.request, clock.cancel);
+  clock.step();
+  clock.step();
+  assert.equal(applied.length, 0, "a hidden or zero-sized viewport cannot initialize the camera");
+  ready = true;
+  clock.step();
+  cancel();
+  clock.step();
+  assert.equal(applied.length, 0, "leaving a map must cancel its pending fit");
+  scheduleConceptCameraFit(readCamera, camera => applied.push(camera), clock.request, clock.cancel);
+  clock.step();
+  clock.step();
+  assert.deepEqual(applied, [readCamera()], "the next category must initialize independently");
+  console.log("PASS delayed viewport readiness, canceled navigation, and entering another map");
+}
+
+{
+  const bounds = conceptBounds([{ x: -500, y: 200 }, { x: 1600, y: 1000 }]);
+  const clock = frameClock();
+  const applied = [];
+  let width = 900;
+  let height = 600;
+  const readCamera = () => fitConceptCamera(bounds, width, height);
+  const initial = readCamera();
+  scheduleConceptCameraFit(readCamera, camera => applied.push(camera), clock.request, clock.cancel, 150);
+  clock.step();
+  // Maximize on the first monitor, then move to the larger monitor.
+  for (const [nextWidth, nextHeight] of [[1100, 700], [1400, 900], [2400, 1400]]) {
+    width = nextWidth;
+    height = nextHeight;
+    clock.step(50);
+    assert.equal(applied.length, 0, "do not recenter during continuous window resizing");
+  }
+  clock.step(149);
+  assert.equal(applied.length, 0);
+  clock.step(1);
+  assert.deepEqual(applied, [readCamera()], "fit the final monitor dimensions");
+  assert.ok(applied[0].scale > initial.scale, "a larger monitor must increase the fitted zoom");
+  assert.equal(clock.pending, 0, "stop measuring after fitting");
+
+  width = 800;
+  height = 500;
+  scheduleConceptCameraFit(readCamera, camera => applied.push(camera), clock.request, clock.cancel, 150);
+  clock.step();
+  clock.step(150);
+  assert.deepEqual(applied[1], readCamera(), "restoring the window must fit the smaller space too");
+  console.log("PASS maximize, switch monitors, and restore fit once the final size settles");
+}
+
+{
+  const clock = frameClock();
+  const applied = [];
+  let dragging = true;
+  const target = fitConceptCamera(conceptBounds([]), 1200, 800);
+  scheduleConceptCameraFit(() => dragging ? null : target, camera => applied.push(camera), clock.request, clock.cancel, 150);
+  clock.step();
+  clock.step(200);
+  assert.equal(applied.length, 0, "do not move a captured gesture's target");
+  dragging = false;
+  clock.step();
+  clock.step(150);
+  assert.deepEqual(applied, [target]);
+  console.log("PASS resize fitting waits until an active map gesture ends");
+}
+
+{
+  const clock = frameClock();
+  const applied = [];
+  const fitted = fitConceptCamera(conceptBounds([{ x: 1600, y: 1000 }]), 1200, 800);
+  let autoFit = true;
+  const schedule = (delay) => scheduleConceptCameraFit(() => fitted, camera => applied.push(camera),
+    clock.request, clock.cancel, delay, () => autoFit);
+
+  schedule(150);
+  clock.step();
+  // Zooming after resize but before its delayed fit must take precedence.
+  autoFit = false;
+  const zoomed = zoomConceptCamera(fitted, { x: 900, y: 300 }, 2);
+  clock.step(200);
+  assert.deepEqual(applied, [], "a queued resize fit cannot overwrite manual zoom");
+  assert.equal(clock.pending, 0, "manual zoom must stop pending fit measurements");
+  const resized = preserveConceptCameraOnResize(zoomed, 1200, 800, 2400, 1400);
+  assert.equal(resized.scale, zoomed.scale);
+  equal((2400 / 2 - resized.x) / resized.scale, (1200 / 2 - zoomed.x) / zoomed.scale);
+  equal((1400 / 2 - resized.y) / resized.scale, (800 / 2 - zoomed.y) / zoomed.scale);
+
+  schedule(0);
+  clock.step();
+  assert.deepEqual(applied, [], "manual zoom must also supersede a pending initial fit");
+  assert.equal(clock.pending, 0);
+  // Centrar and entering another map restore automatic fitting.
+  autoFit = true;
+  schedule(150);
+  clock.step();
+  clock.step(150);
+  assert.deepEqual(applied, [fitted], "automatic fitting can be re-enabled after manual zoom");
+  console.log("PASS manual zoom preserves focus on resize, cancels queued fits, and allows automatic fitting to resume");
+}
+
+{
+  const bounds = conceptBounds([{ x: 140, y: 260 }], { centerX: 140, centerY: -420 });
+  const camera = fitConceptCamera(bounds, 700, 1600, 24, true);
+  equal(bounds.top * camera.scale + camera.y, 24);
+  assert.ok(bounds.bottom * camera.scale + camera.y <= 1576);
+  assert.ok(-420 * camera.scale + camera.y < 400);
+  console.log("PASS moved root stays at the top when fitting the map");
+}
 
 {
   const bounds = conceptBounds([{x: -1500,y: 1200},{x: 2600,y: -1750}]);
@@ -59,9 +211,9 @@ const equal = (x, y, epsilon = 1e-8) => assert.ok(Math.abs(x - y) < epsilon, `${
     y: (700 / 2 - before.y) / before.scale,
   };
   const after = preserveConceptCameraOnResize(before,1200,700,800,950);
-  assert.equal(after.scale,2.4,"resize cannot reset zoom");
+  assert.equal(after.scale,2.4,"panel and sidebar resizing must preserve zoom");
   equal((800 / 2 - after.x) / after.scale, previousCenter.x);
   equal((950 / 2 - after.y) / after.scale, previousCenter.y);
   assert.deepEqual(preserveConceptCameraOnResize(before,0,700,800,950),before);
-  console.log("PASS viewport resizing preserves exact zoom and world-space focal point");
+  console.log("PASS panel and sidebar resizing preserve exact zoom and world-space focal point");
 }

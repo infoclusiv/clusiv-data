@@ -4,13 +4,14 @@
   import { invoke } from "@tauri-apps/api/core";
   import { open, save } from "@tauri-apps/plugin-dialog";
   import { getCurrentWebview } from "@tauri-apps/api/webview";
-  import { AudioLines, CheckCircle2, Download, FileAudio, FileText, FolderOpen, LoaderCircle, Link2, Mic, Settings2, UploadCloud, X } from "lucide-svelte";
+  import { AudioLines, CheckCircle2, Copy, Download, FileAudio, FileText, FolderOpen, LoaderCircle, Link2, Mic, Settings2, UploadCloud, X } from "lucide-svelte";
   import { showSnackbar } from "$lib/store/snackbar.svelte";
 
   type OutputFile = { kind: string; name: string; sourcePath: string };
   type Result = {
     audioName: string;
     outputDir: string;
+    text: string;
     preview: string;
     previewTruncated: boolean;
     files: OutputFile[];
@@ -25,6 +26,7 @@
   let language = $state("auto");
   let running = $state(false);
   let exporting = $state(false);
+  let copying = $state(false);
   let dragging = $state(false);
   let result = $state<Result | null>(null);
   let errorMessage = $state("");
@@ -128,6 +130,19 @@
     } finally {
       running = false;
       stage = "";
+    }
+  }
+
+  async function copyTranscription(): Promise<void> {
+    if (copying || !result?.text.trim()) return;
+    copying = true;
+    try {
+      await navigator.clipboard.writeText(result.text);
+      showSnackbar("Transcripción completa copiada al portapapeles.", "success");
+    } catch {
+      showSnackbar("No se pudo copiar la transcripción al portapapeles. Inténtalo de nuevo.", "error");
+    } finally {
+      copying = false;
     }
   }
 
@@ -306,6 +321,10 @@
           <button class="btn-ghost bg-white" onclick={openFolder}><FolderOpen size={17} /> Abrir resultados</button>
         </div>
         <div class="mt-5 flex flex-wrap gap-2">
+          <button class="btn-ghost border border-slate-200 bg-white" disabled={copying || !result.text.trim()} onclick={copyTranscription}>
+            {#if copying}<LoaderCircle size={16} class="animate-spin" />{:else}<Copy size={16} />{/if}
+            {copying ? "Copiando..." : "Copiar transcripción"}
+          </button>
           {#each result.files as file}
             <button class="btn-ghost border border-slate-200 bg-white" disabled={exporting} onclick={() => exportFile(file)}>
               <Download size={16} /> Guardar {file.kind.toUpperCase()}
@@ -315,7 +334,7 @@
         <div class="mt-6">
           <h3 class="mb-3 flex items-center gap-2 font-semibold text-slate-800"><FileText size={17} /> Vista previa</h3>
           <div class="max-h-80 overflow-y-auto whitespace-pre-wrap rounded-xl border border-slate-200 bg-white p-5 text-sm leading-relaxed text-slate-700 select-text">{result.preview || "El archivo TXT no contiene texto para mostrar."}</div>
-          {#if result.previewTruncated}<p class="mt-2 text-xs text-slate-500">Vista previa limitada. Descarga TXT para consultar toda la transcripción.</p>{/if}
+          {#if result.previewTruncated}<p class="mt-2 text-xs text-slate-500">Vista previa limitada. Copia la transcripción o guarda el TXT para consultar el texto completo.</p>{/if}
         </div>
       </section>
     {/if}

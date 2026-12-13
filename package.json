@@ -18,6 +18,8 @@
     "test:note-tags": "node --experimental-strip-types src/lib/utils/noteTags.test.mjs",
     "test:concepts": "node --experimental-strip-types --experimental-loader ./scripts/test-alias-loader.mjs src/lib/utils/conceptNodes.test.mjs",
     "test:concept-viewport": "node --experimental-strip-types src/lib/utils/conceptMapViewport.test.mjs",
+    "test:concept-selection": "node --experimental-strip-types src/lib/utils/conceptMapSelection.test.mjs",
+    "test:concept-archive": "node --experimental-strip-types --experimental-loader ./scripts/test-alias-loader.mjs src/lib/utils/conceptMapArchive.test.mjs",
     "test:concept-hierarchy": "node --experimental-strip-types src/lib/utils/conceptNodeVisual.test.mjs",
     "test:concept-keyboard": "node --experimental-strip-types src/lib/utils/conceptMapKeyboard.test.mjs",
     "test:concept-reparent": "node --experimental-strip-types src/lib/utils/conceptReparent.test.mjs",
@@ -33,6 +35,7 @@
     "@tauri-apps/api": "^2.8.0",
     "@tauri-apps/plugin-dialog": "^2.6.0",
     "lucide-svelte": "^0.542.0",
+    "marked": "^18.2.0",
     "svelte": "^5.38.6"
   },
   "devDependencies": {

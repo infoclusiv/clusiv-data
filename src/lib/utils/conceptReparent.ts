@@ -1,6 +1,6 @@
 import type { ConceptNode } from "$lib/store/types";
 
-type HierarchyNode = Pick<ConceptNode, "id" | "category_id" | "parent_id">;
+type HierarchyNode = Pick<ConceptNode, "id" | "category_id" | "parent_id" | "parent_note_id">;
 
 export function descendantsOfConcept(nodes: readonly HierarchyNode[], sourceId: string): Set<string> {
   const children = new Map<string, string[]>();
@@ -52,7 +52,7 @@ export function canReparentConcept(
   nodes: readonly HierarchyNode[], sourceId: string, parentId: string | null,
 ): boolean {
   const source = nodes.find((node) => node.id === sourceId);
-  if (!source || source.parent_id === parentId) return false;
+  if (!source || (source.parent_id === parentId && !source.parent_note_id)) return false;
   try {
     assertConceptReparent(nodes, sourceId, parentId);
     return true;
@@ -70,7 +70,7 @@ export function applyConceptReparent(
 ): boolean {
   assertConceptReparent(nodes, sourceId, newParentId);
   const source = nodes.find((node) => node.id === sourceId)!;
-  if (source.parent_id === newParentId) return false;
+  if (source.parent_id === newParentId && !source.parent_note_id) return false;
 
   for (const point of visiblePositions) {
     if (!Number.isFinite(point.x) || !Number.isFinite(point.y)) {
@@ -84,5 +84,6 @@ export function applyConceptReparent(
     if (point) node.position = { x: Math.round(point.x), y: Math.round(point.y) };
   }
   source.parent_id = newParentId;
+  delete source.parent_note_id;
   return true;
 }

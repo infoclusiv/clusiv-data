@@ -40,6 +40,14 @@ pub struct NoteDocument {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct NoteTask {
+    pub id: String,
+    pub title: String,
+    #[serde(default)]
+    pub done: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Item {
     #[serde(default)]
     pub id: String,
@@ -52,6 +60,8 @@ pub struct Item {
     pub links: Vec<NoteLink>,
     #[serde(default)]
     pub documents: Vec<NoteDocument>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub note_tasks: Vec<NoteTask>,
     #[serde(default)]
     pub tags: Vec<String>,
     #[serde(rename = "type", default)]

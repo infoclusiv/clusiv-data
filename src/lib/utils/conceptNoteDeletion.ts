@@ -16,7 +16,14 @@ export function deleteNoteEverywhere(draft: AppData, noteId: string): void {
   removePrimaryMapNode(draft.__SYSTEM_CONCEPT_NODES__, noteId);
 
   for (const concept of draft.__SYSTEM_CONCEPT_NODES__) {
+    if (concept.parent_note_id === noteId) {
+      const owner = draft.__SYSTEM_CONCEPT_NODES__.find(node => node.id === concept.parent_id);
+      if (owner?.is_group) concept.parent_id = null;
+      delete concept.parent_note_id;
+    }
     concept.linked_note_ids = concept.linked_note_ids.filter((id) => id !== noteId);
+    concept.group_note_ids = concept.group_note_ids?.filter(id => id !== noteId);
+    concept.archived_note_ids = concept.archived_note_ids?.filter(id => id !== noteId);
     delete concept.note_positions[noteId];
   }
 

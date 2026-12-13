@@ -27,6 +27,7 @@ pub struct TranscriptionFile {
 pub struct TranscriptionResult {
     audio_name: String,
     output_dir: String,
+    text: String,
     preview: String,
     preview_truncated: bool,
     files: Vec<TranscriptionFile>,
@@ -292,6 +293,7 @@ fn transcribe_blocking(
         audio_name: audio.file_name().unwrap_or_default().to_string_lossy().into_owned(),
         output_dir: output_dir.to_string_lossy().into_owned(),
         preview_truncated: text.chars().count() > PREVIEW_MAX_CHARS,
+        text,
         preview,
         files,
     })

@@ -36,3 +36,18 @@ assert.equal(data.__SYSTEM_CONCEPT_NODES__.length,1);
 assert.equal(data.__SYSTEM_CONCEPT_NODES__[0].parent_id,null,"child is retained and elevated one level");
 assert.deepEqual(data.__SYSTEM_TASKS__,existing.__SYSTEM_TASKS__,"node removal alone does not delete notes");
 console.log("PASS map node->note migration, idempotence, original links and safe hierarchy deletion");
+
+const groupsData = { __SYSTEM_CONCEPT_NODES__: [
+  concept("markets", "Mercados", null, { group_note_ids: ["legacy-note"] }),
+  concept("futures", "Futuros", "markets"),
+  concept("data", "Datos", "futures"),
+  concept("selection", "Mi grupo", null, { is_group: true, group_member_keys: ["futures"] }),
+], __SYSTEM_TASKS__: [structuredClone(shared)] };
+ensurePrimaryMapNotes(groupsData);
+assert.deepEqual(groupsData.__SYSTEM_CONCEPT_NODES__[0].group_member_keys, ["markets", "futures"]);
+assert.equal(groupsData.__SYSTEM_CONCEPT_NODES__[3].primary_note_id, null);
+assert.equal(groupsData.__SYSTEM_TASKS__.length, 4);
+groupsData.__SYSTEM_CONCEPT_NODES__.push(concept("new", "Nuevo", "markets"));
+ensurePrimaryMapNotes(groupsData);
+assert.deepEqual(groupsData.__SYSTEM_CONCEPT_NODES__[0].group_member_keys, ["markets", "futures"]);
+console.log("PASS legacy groups migrate once and explicit groups create no phantom notes");

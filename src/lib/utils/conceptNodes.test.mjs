@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { createDefaultAppData, normalizeAppData, normalizeConceptNodes } from "./categoryUtils.ts";
+import { getMapTaskNotes, getPendingMapNotes } from "./conceptMapPendingNotes.ts";
 
 function test(name, check) {
   check();
@@ -25,6 +26,18 @@ test("older datasets acquire an empty concept map without losing notes", () => {
   const normalized = normalizeAppData(legacy);
   assert.deepEqual(normalized.__SYSTEM_CONCEPT_NODES__, []);
   assert.equal(normalized.__SYSTEM_TASKS__.length, 2);
+});
+
+test("tag catalog preserves unused labels and migrates note labels without a global limit", () => {
+  const legacy = fixture();
+  delete legacy.__SYSTEM_NOTE_TAGS__;
+  legacy.__SYSTEM_TASKS__[0].tags = ["Trading", "IA"];
+  assert.deepEqual(normalizeAppData(legacy).__SYSTEM_NOTE_TAGS__, ["IA", "Trading"]);
+  const data = normalizeAppData(legacy);
+  data.__SYSTEM_NOTE_TAGS__ = Array.from({ length: 45 }, (_, i) => `Etiqueta ${i}`);
+  const restored = normalizeAppData(JSON.parse(JSON.stringify(data)));
+  assert.equal(restored.__SYSTEM_NOTE_TAGS__.length, 47);
+  assert.deepEqual(restored.__SYSTEM_TASKS__[0].tags, ["Trading", "IA"]);
 });
 
 test("normalization deduplicates concept identifiers and linked note IDs", () => {
@@ -139,5 +152,61 @@ test("old notes and maps without attachment or placement fields receive safe def
   const migrated=normalizeAppData(data);
   assert.deepEqual(migrated.__SYSTEM_TASKS__[0].links,[]);
   assert.deepEqual(migrated.__SYSTEM_TASKS__[0].documents,[]);
+  assert.deepEqual(migrated.__SYSTEM_TASKS__[0].note_tasks, []);
   assert.deepEqual(migrated.__SYSTEM_CONCEPT_NODES__[0].note_positions,{});
+});
+
+test("pending tasks stay with notes, and shared notes only appear once in the map panel", () => {
+  const data = fixture();
+  const shared = data.__SYSTEM_TASKS__[0];
+  shared.note_tasks = [
+    { id: "todo", title: " Consultar fuente ", done: false },
+    { id: "done", title: "Planificar", done: true },
+    { id: "empty", title: " " },
+  ];
+  data.__SYSTEM_TASKS__.push({ ...shared, id: "outside" });
+  data.__SYSTEM_CONCEPT_NODES__ = [
+    { id: "first", category_id: "research", title: "Primera", linked_note_ids: [shared.id] },
+    { id: "second", category_id: "research", title: "Segunda", linked_note_ids: [shared.id] },
+  ];
+  const restored = normalizeAppData(JSON.parse(JSON.stringify(data)));
+  const notes = new Map(restored.__SYSTEM_TASKS__.map(note => [note.id, note]));
+  const records = restored.__SYSTEM_CONCEPT_NODES__;
+  const pending = getPendingMapNotes(records, notes, "Investigación");
+  assert.deepEqual(pending.map(entry => [entry.note.id, entry.context, entry.pending]), [
+    [shared.id, "Primera", [{ id: "todo", title: "Consultar fuente", done: false }]],
+  ]);
+  notes.get(shared.id).note_tasks[0].done = true;
+  assert.deepEqual(getPendingMapNotes(records, notes, "Investigación"), []);
+  const completed = getMapTaskNotes(records, notes, "Investigación");
+  assert.equal(completed.length, 1, "fully completed shared notes remain accessible exactly once");
+  assert.equal(completed[0].conceptId, "first", "completed tasks retain the concept used to open their note");
+  assert.deepEqual(completed[0].completed.map(task => task.id), ["todo", "done"]);
+  assert.deepEqual(completed[0].pending, []);
+  notes.get(shared.id).note_tasks[0].done = false;
+  assert.deepEqual(getMapTaskNotes(records, notes, "Investigación")[0].completed.map(task => task.id), ["done"]);
+  assert.equal(getPendingMapNotes(records, notes, "Investigación").length, 1);
+});
+
+test("completed tasks include primary and group notes with the right opening context", () => {
+  const doneTask = { id: "finished", title: "Revisar", done: true };
+  const notes = new Map([
+    ["parent-note", { id: "parent-note", title: "Contexto", note_tasks: [] }],
+    ["primary", { id: "primary", note_tasks: [doneTask] }],
+    ["group-note", { id: "group-note", note_tasks: [doneTask] }],
+    ["empty", { id: "empty", note_tasks: [] }],
+    ["outside", { id: "outside", note_tasks: [doneTask] }],
+  ]);
+  const records = [
+    { id: "parent", title: "Padre", linked_note_ids: ["empty", "missing"] },
+    { id: "child", parent_id: "parent", parent_note_id: "parent-note", primary_note_id: "primary", linked_note_ids: ["primary"] },
+    { id: "group", is_group: true, group_title: "Grupo", linked_note_ids: ["group-note"], group_note_ids: ["group-note"] },
+  ];
+  const entries = getMapTaskNotes(records, notes, "Investigación");
+  assert.deepEqual(entries.map(entry => [entry.note.id, entry.conceptId, entry.context, entry.groupNote]), [
+    ["primary", "child", "Contexto", false],
+    ["group-note", "group", "Grupo", true],
+  ]);
+  assert.ok(entries.every(entry => entry.completed.length === 1 && entry.pending.length === 0));
+  assert.deepEqual(getPendingMapNotes(records, notes, "Investigación"), []);
 });
