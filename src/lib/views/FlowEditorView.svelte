@@ -21,7 +21,9 @@
   } from "$lib/store/appState.svelte";
   import { showSnackbar } from "$lib/store/snackbar.svelte";
   import type { Flow, FlowNode } from "$lib/store/types";
-  import { getFlowById, getFlowCategoryDisplayLabel } from "$lib/utils/categoryUtils";
+  import Select from "$lib/components/ui/Select.svelte";
+  import { buildFlowCategoryOptions, flowCategoryIdToValue, flowCategoryValueToId } from "$lib/utils/flowCreateDialog";
+  import { getFlowById } from "$lib/utils/categoryUtils";
   import {
     buildTwoPathNodesAndEdges,
     canOpenTwoPaths,
@@ -43,17 +45,8 @@
     appState.appData ? getFlowById(appState.appData, appState.currentFlowId) : null,
   );
 
-  const UNLINKED_FLOW_LABEL = "Sin categoria";
-  const MISSING_FLOW_CATEGORY_LABEL = "Categoria no disponible";
-  const categoryName = $derived(
-    appState.appData && flow
-      ? getFlowCategoryDisplayLabel(appState.appData, flow.category_id, {
-        unlinked: UNLINKED_FLOW_LABEL,
-        missing: MISSING_FLOW_CATEGORY_LABEL,
-      })
-      : "General",
-  );
-
+  const categoryOptions = $derived(appState.appData ? buildFlowCategoryOptions(appState.appData) : []);
+  let categoryValue = $state("");
   let title = $state("");
   let flowComments = $state("");
   let flowLinkedNoteIds = $state<string[]>([]);
@@ -115,8 +108,9 @@
   function getCurrentFlowPayload(): Pick<
     Flow,
     "title" | "comments" | "linked_note_ids" | "nodes" | "edges"
-  > {
+  > & { categoryId: Flow["category_id"] } {
     return {
+      categoryId: flowCategoryValueToId(categoryValue),
       title: title.trim(),
       comments: flowComments,
       linked_note_ids: [...new Set(flowLinkedNoteIds)],
@@ -126,9 +120,10 @@
   }
 
   function getFlowFingerprint(
-    payload: Pick<Flow, "title" | "comments" | "linked_note_ids" | "nodes" | "edges">,
+    payload: ReturnType<typeof getCurrentFlowPayload>,
   ): string {
     return JSON.stringify({
+      categoryId: payload.categoryId,
       title: payload.title,
       comments: payload.comments,
       linked_note_ids: payload.linked_note_ids,
@@ -173,6 +168,7 @@
     });
 
     loadedFlowId = flowSnapshot.id;
+    categoryValue = flowCategoryIdToValue(flowSnapshot.category_id);
     title = flowSnapshot.title;
     flowComments = flowSnapshot.comments ?? "";
     flowLinkedNoteIds = [...(flowSnapshot.linked_note_ids ?? [])];
@@ -183,6 +179,7 @@
     saving = false;
     hasHydratedFlow = true;
     lastSavedFingerprint = getFlowFingerprint({
+      categoryId: flowSnapshot.category_id,
       title: flowSnapshot.title.trim(),
       comments: flowSnapshot.comments ?? "",
       linked_note_ids: [...(flowSnapshot.linked_note_ids ?? [])],
@@ -781,10 +778,9 @@
           <h1 class="mt-2 text-3xl font-semibold text-slate-900">
             {title.trim() || "Nuevo flujo"}
           </h1>
-          <p class="mt-2 text-sm text-slate-500">
-            Categoría: {categoryName}. El editor visual se abre solo cuando eliges un flujo
-            concreto.
-          </p>
+          <div class="mt-2 w-72 max-w-full">
+            <Select label="Categoría" bind:value={categoryValue} options={categoryOptions} />
+          </div>
         </div>
 
         <div class="flex flex-wrap gap-2">

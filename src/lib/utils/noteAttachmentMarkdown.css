@@ -1,0 +1,84 @@
+:root {
+  color: #0f172a;
+  background: #fff;
+  font: 16px/1.65 system-ui, sans-serif;
+}
+
+body {
+  margin: 0;
+}
+
+main {
+  max-width: 76ch;
+  margin: 0 auto;
+  padding: clamp(1.25rem, 5vw, 3.5rem);
+  overflow-wrap: anywhere;
+}
+
+main > :first-child {
+  margin-top: 0;
+}
+
+h1, h2, h3, h4, h5, h6 {
+  line-height: 1.25;
+  margin: 1.5em 0 0.55em;
+}
+
+h1, h2 {
+  padding-bottom: 0.35em;
+  border-bottom: 1px solid #e2e8f0;
+}
+
+a {
+  color: #047857;
+  text-underline-offset: 0.15em;
+}
+
+img {
+  max-width: 100%;
+  height: auto;
+}
+
+blockquote {
+  margin: 1em 0;
+  padding: 0 1em;
+  border-left: 4px solid #cbd5e1;
+  color: #475569;
+}
+
+code, pre {
+  font-family: ui-monospace, Consolas, monospace;
+  font-size: 0.9em;
+  background: #f1f5f9;
+  border-radius: 0.35rem;
+}
+
+code {
+  padding: 0.15em 0.35em;
+}
+
+pre {
+  padding: 1rem;
+  overflow-x: auto;
+}
+
+pre code {
+  padding: 0;
+  font-size: inherit;
+}
+
+table {
+  display: block;
+  max-width: 100%;
+  overflow-x: auto;
+  border-collapse: collapse;
+}
+
+th, td {
+  padding: 0.35em 0.9em;
+  border: 1px solid #cbd5e1;
+}
+
+th, tr:nth-child(even) {
+  background: #f8fafc;
+}

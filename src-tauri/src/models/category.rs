@@ -1,6 +1,8 @@
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 
 use super::ItemImage;
+use super::FlowPosition;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
 pub struct Link {
@@ -25,6 +27,10 @@ pub struct Category {
     pub links: Vec<Link>,
     #[serde(default)]
     pub notes: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub map_root_position: Option<FlowPosition>,
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    pub map_archive_offsets: HashMap<String, FlowPosition>,
 }
 
 fn default_icon() -> String {

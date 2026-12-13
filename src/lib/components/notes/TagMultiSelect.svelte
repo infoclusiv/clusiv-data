@@ -17,7 +17,7 @@
   let feedback = $state("");
 
   // Include newly-created, not-yet-saved tags so they can be unchecked again.
-  const matches = $derived(normalizeNoteTags([...options, ...selected, ...draft])
+  const matches = $derived(normalizeNoteTags([...options, ...selected, ...draft], Infinity)
     .sort((a, b) => a.localeCompare(b, "es", { sensitivity: "base" }))
     .filter((tag) => tag.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase())));
   const newTag = $derived(query.trim().replace(/\s+/g, " ").slice(0, 48));

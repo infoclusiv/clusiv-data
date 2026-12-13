@@ -3,18 +3,18 @@
 
   import Input from "$lib/components/ui/Input.svelte";
   import TagMultiSelect from "$lib/components/notes/TagMultiSelect.svelte";
+  import NoteTasksEditor from "$lib/components/notes/NoteTasksEditor.svelte";
   import { getAvailableNoteTags, getNoteTagColor } from "$lib/utils/noteTags";
   import Modal from "$lib/components/ui/Modal.svelte";
-  import Select from "$lib/components/ui/Select.svelte";
+  import CategorySelect from "$lib/components/category/CategorySelect.svelte";
   import { appState, closeItemEditor, saveItem } from "$lib/store/appState.svelte";
   import { showSnackbar } from "$lib/store/snackbar.svelte";
   import {
-    getCategoryOptions,
     getItemCategoryId,
     normalizeItemImages,
   } from "$lib/utils/categoryUtils";
   import { GENERAL_CATEGORY_ID } from "$lib/utils/constants";
-  import type { ItemImage, ItemType } from "$lib/store/types";
+  import type { ItemImage, ItemType, NoteTask } from "$lib/store/types";
 
   let title = $state("");
   let comment = $state("");
@@ -22,7 +22,8 @@
   let categoryId = $state(GENERAL_CATEGORY_ID);
   let images = $state<ItemImage[]>([]);
   let tags = $state<string[]>([]);
-  const tagOptions = $derived(appState.appData ? getAvailableNoteTags(appState.appData.__SYSTEM_TASKS__) : []);
+  let tasks = $state<NoteTask[]>([]);
+  const tagOptions = $derived(appState.appData ? getAvailableNoteTags(appState.appData.__SYSTEM_TASKS__, appState.appData.__SYSTEM_NOTE_TAGS__) : []);
   let selectedImageId = $state<string | null>(null);
   let titleError = $state<string | null>(null);
   let saving = $state(false);
@@ -38,11 +39,6 @@
     selectedImageId
       ? images.find((image) => image.id === selectedImageId) ?? null
       : null,
-  );
-  const categoryOptions = $derived(
-    appState.appData
-      ? getCategoryOptions(appState.appData).map(([value, label]) => ({ value, label }))
-      : [],
   );
 
   $effect(() => {
@@ -61,6 +57,7 @@
       categoryId = getItemCategoryId(editorState.editingItem);
       images = [...normalizeItemImages(editorState.editingItem.images)];
       tags = [...(editorState.editingItem.tags ?? [])];
+      tasks = [...(editorState.editingItem.note_tasks ?? [])];
       return;
     }
 
@@ -70,6 +67,7 @@
     categoryId = editorState.initialCategoryId ?? GENERAL_CATEGORY_ID;
     images = [];
     tags = [];
+    tasks = [];
   });
 
   $effect(() => {
@@ -220,6 +218,7 @@
           comment: comment.trim(),
           images: nextImages,
           tags: itemType === "note" ? tags : [],
+          noteTasks: itemType === "note" ? tasks : undefined,
           type: itemType,
           categoryId,
         },
@@ -309,7 +308,7 @@
             </section>
 
             <section class="rounded-[1.5rem] border border-slate-200/80 bg-white/90 p-5 shadow-soft backdrop-blur-sm">
-              <Select label="Categoría" bind:value={categoryId} options={categoryOptions} />
+              <CategorySelect bind:value={categoryId} disabled={saving} />
             </section>
             {#if itemType === "note"}
               <section class="rounded-[1.5rem] border border-slate-200/80 bg-white/90 p-5 shadow-soft">
@@ -347,6 +346,7 @@
             </section>
 
             {#if itemType === "note"}
+              <NoteTasksEditor bind:tasks disabled={saving}/>
               <section class="flex flex-col gap-4 rounded-[1.75rem] border border-slate-200/80 bg-white/85 p-5 shadow-soft backdrop-blur-sm lg:p-6">
                 <div class="flex flex-wrap items-center justify-between gap-3">
                   <div>
