@@ -6,6 +6,7 @@
     title: string;
     onclose: () => void;
     widthClass?: string;
+    heightClass?: string;
     children?: Snippet;
     actions?: Snippet;
   }
@@ -15,6 +16,7 @@
     title,
     onclose,
     widthClass = "max-w-xl",
+    heightClass = "",
     children,
     actions,
   }: Props = $props();
@@ -85,20 +87,20 @@
       tabindex="-1"
       role="dialog"
       aria-modal="true"
-      class={`flex max-h-[calc(100vh-3rem)] w-full flex-col overflow-hidden rounded-[1.75rem] border border-white/70 bg-white shadow-soft outline-none ${widthClass}`}
+      class={`flex max-h-[calc(100dvh-3rem)] w-full flex-col overflow-hidden rounded-[1.75rem] border border-white/70 bg-white shadow-soft outline-none ${widthClass} ${heightClass}`}
     >
-      <div class="border-b border-slate-200/80 px-6 py-5">
+      <div class="shrink-0 border-b border-slate-200/80 px-6 py-5">
         <h2 class="text-lg font-semibold text-slate-900">{title}</h2>
       </div>
 
-      <div class="overflow-y-auto px-6 py-5">
+      <div class="min-h-0 flex-1 overflow-y-auto px-6 py-5">
         {#if children}
           {@render children()}
         {/if}
       </div>
 
       {#if actions}
-        <div class="flex justify-end gap-2 border-t border-slate-200/80 px-6 py-4">
+        <div class="flex shrink-0 justify-end gap-2 border-t border-slate-200/80 px-6 py-4">
           {@render actions()}
         </div>
       {/if}

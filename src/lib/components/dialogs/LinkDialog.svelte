@@ -4,6 +4,7 @@
   import Button from "$lib/components/ui/Button.svelte";
   import Input from "$lib/components/ui/Input.svelte";
   import Modal from "$lib/components/ui/Modal.svelte";
+  import CategorySelect from "$lib/components/category/CategorySelect.svelte";
   import { addLink, updateLink } from "$lib/store/appState.svelte";
   import { showSnackbar } from "$lib/store/snackbar.svelte";
   import type { ItemImage, Link } from "$lib/store/types";
@@ -25,6 +26,7 @@
     onclose,
   }: Props = $props();
 
+  let destinationId = $state("");
   let linkTitle = $state("");
   let linkUrl = $state("");
   let linkComments = $state("");
@@ -47,6 +49,7 @@
       return;
     }
 
+    destinationId = categoryId;
     linkTitle = editingLink?.title ?? "";
     linkUrl = editingLink?.url ?? "";
     linkComments = editingLink?.comments ?? "";
@@ -190,10 +193,10 @@
           url: normalizedUrl,
           images: nextImages,
           comments: normalizedComments,
-        });
-        showSnackbar("Enlace actualizado.", "success");
+        }, destinationId);
+        showSnackbar(destinationId === categoryId ? "Enlace actualizado." : "Enlace movido.", "success");
       } else {
-        await addLink(categoryId, {
+        await addLink(destinationId, {
           title: normalizedTitle,
           url: normalizedUrl,
           images: nextImages,
@@ -225,6 +228,7 @@
   {#snippet children()}
     <div class="flex flex-col gap-4">
       <Input label="Titulo (Opcional)" bind:value={linkTitle} disabled={saving} />
+      <CategorySelect bind:value={destinationId} disabled={saving} />
       <Input label="URL" bind:value={linkUrl} error={urlError} autofocus={true} disabled={saving} />
 
       <section class="flex flex-col gap-4 rounded-[1.5rem] border border-slate-200/80 bg-white/85 p-5 shadow-soft backdrop-blur-sm">

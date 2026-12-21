@@ -6,11 +6,10 @@
   import TagMultiSelect from "$lib/components/notes/TagMultiSelect.svelte";
   import { getAvailableNoteTags, getNoteTagColor } from "$lib/utils/noteTags";
   import Modal from "$lib/components/ui/Modal.svelte";
-  import Select from "$lib/components/ui/Select.svelte";
+  import CategorySelect from "$lib/components/category/CategorySelect.svelte";
   import { appState, saveItem } from "$lib/store/appState.svelte";
   import { showSnackbar } from "$lib/store/snackbar.svelte";
   import {
-    getCategoryOptions,
     getItemCategoryId,
     normalizeItemImages,
   } from "$lib/utils/categoryUtils";
@@ -56,11 +55,6 @@
       : null,
   );
 
-  const categoryOptions = $derived(
-    appState.appData
-      ? getCategoryOptions(appState.appData).map(([value, label]) => ({ value, label }))
-      : [],
-  );
 
   $effect(() => {
     if (!open) {
@@ -295,7 +289,7 @@
         placeholder={itemType === "note" ? "Si lo dejas vacío, se usará la primera línea del contenido." : "Escribe un título"}
         autofocus={true}
       />
-      <Select label="Categoría" bind:value={categoryId} options={categoryOptions} />
+      <CategorySelect bind:value={categoryId} disabled={saving} />
       <Input
         label="Contenido / Comentario"
         bind:value={comment}
