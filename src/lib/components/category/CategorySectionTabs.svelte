@@ -21,7 +21,6 @@
     { id: "notes", label: "Notas" },
     { id: "links", label: "Enlaces" },
     { id: "subcategories", label: "Subcategorías" },
-    { id: "flows", label: "Flujos" },
   ];
 </script>
 

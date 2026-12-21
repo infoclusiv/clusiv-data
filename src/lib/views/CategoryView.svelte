@@ -24,7 +24,6 @@
   import { filterNotesByTags, getAvailableNoteTags, getNoteTagColor } from "$lib/utils/noteTags";
   import SubcategoryCard from "$lib/components/cards/SubcategoryCard.svelte";
   import TaskCard from "$lib/components/cards/TaskCard.svelte";
-  import FlowSection from "$lib/components/flows/FlowsSection.svelte";
   import BulkImportDialog from "$lib/components/dialogs/BulkImportDialog.svelte";
   import CategoryDialog from "$lib/components/dialogs/CategoryDialog.svelte";
   import LinkDialog from "$lib/components/dialogs/LinkDialog.svelte";
@@ -33,13 +32,11 @@
   import IconButton from "$lib/components/ui/IconButton.svelte";
   import {
     appState,
-    createFlow,
     deleteCategory,
     deleteItem,
     deleteLink,
     getItemIndex,
     goBack,
-    openFlowEditor,
     openItemEditor,
     openUrl,
     selectCategory,
@@ -56,7 +53,6 @@
     getCategoryChildrenSummary,
     getCategoryCounts,
     getChildCategories,
-    getFlowsForCategory,
     getNotesForCategory,
     getTasksForCategory,
   } from "$lib/utils/categoryUtils";
@@ -114,18 +110,11 @@
       : [],
   );
 
-  const flows = $derived(
-    appState.appData && category
-      ? getFlowsForCategory(appState.appData, category.id)
-      : [],
-  );
-
   const links = $derived(category ? category.links ?? [] : []);
   const canGoBack = $derived(appState.navigationHistory.length > 0);
   const recentNote = $derived(notes[0] ?? null);
   const pendingTask = $derived(tasks.find((task) => !task.done) ?? tasks[0] ?? null);
   const firstLink = $derived(links[0] ?? null);
-  const firstFlow = $derived(flows[0] ?? null);
   const editingLink = $derived<Link | null>(
     editingLinkIndex !== null ? links[editingLinkIndex] ?? null : null,
   );
@@ -157,10 +146,6 @@
 
   function getTaskCountLabel(count: number): string {
     return pluralize(count, "tarea", "tareas");
-  }
-
-  function getFlowCountLabel(count: number): string {
-    return pluralize(count, "flujo", "flujos");
   }
 
   function getItemPreview(item: Item | null, fallback = "Sin contenido"): string {
@@ -310,27 +295,6 @@
     }
   }
 
-  async function handleCreateFlow(): Promise<void> {
-    if (!category) {
-      return;
-    }
-
-    try {
-      const flowId = await createFlow({
-        categoryId: category.id,
-        title: `Flujo de ${category.name}`,
-      });
-      setCategorySection("flows");
-      openFlowEditor(flowId);
-      showSnackbar("Flujo creado.", "success");
-    } catch (error) {
-      showSnackbar(
-        error instanceof Error ? error.message : "No se pudo crear el flujo.",
-        "error",
-      );
-    }
-  }
-
   function openCreateLinkDialog(): void {
     editingLinkIndex = null;
     showLinkDialog = true;
@@ -376,17 +340,6 @@
           label: "Nueva subcategoría",
           icon: FolderPlus,
           onclick: () => (categoryDialogMode = "create-child"),
-        },
-      ];
-    }
-
-    if (appState.currentCategorySection === "flows") {
-      return [
-        {
-          id: "flow",
-          label: "Nuevo flujo",
-          icon: GitBranch,
-          onclick: () => void handleCreateFlow(),
         },
       ];
     }
@@ -466,9 +419,6 @@
               <span class="rounded-full bg-white/80 px-3 py-1 shadow-sm">
                 {getTaskCountLabel(tasks.length)}
               </span>
-              <span class="rounded-full bg-white/80 px-3 py-1 shadow-sm">
-                {getFlowCountLabel(flows.length)}
-              </span>
             </div>
           </div>
         </div>
@@ -493,7 +443,7 @@
               </div>
             </div>
 
-            <div class="grid gap-5 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5">
+            <div class="grid gap-5 md:grid-cols-2 xl:grid-cols-4">
               <button
                 type="button"
                 class="card flex min-h-[18rem] flex-col justify-between p-6 text-left hover:-translate-y-0.5 hover:shadow-lg focus:outline-none focus:ring-2 focus:ring-brand-500 focus:ring-offset-2"
@@ -645,43 +595,6 @@
                   </div>
                 {/if}
               </button>
-
-              <button
-                type="button"
-                class="card flex min-h-[18rem] flex-col justify-between p-6 text-left hover:-translate-y-0.5 hover:shadow-lg focus:outline-none focus:ring-2 focus:ring-brand-500 focus:ring-offset-2"
-                onclick={() => setCategorySection("flows")}
-              >
-                <div>
-                  <div class="mb-5 flex items-center gap-4">
-                    <div class="rounded-2xl bg-slate-100 p-4 text-slate-600">
-                      <GitBranch size={30} />
-                    </div>
-                    <div>
-                      <p class="text-4xl font-semibold text-slate-900">{flows.length}</p>
-                      <p class="mt-1 text-sm font-semibold text-slate-700">Flujos</p>
-                    </div>
-                  </div>
-
-                  <p class="text-sm font-medium text-slate-500">
-                    {flows.length === 0 ? "Sin flujos" : getFlowCountLabel(flows.length)}
-                  </p>
-                </div>
-
-                {#if firstFlow}
-                  <div class="mt-6 rounded-2xl border border-slate-200 bg-slate-50 p-4">
-                    <p class="truncate text-sm font-semibold text-slate-900">
-                      {firstFlow.title.trim() || "Nuevo flujo"}
-                    </p>
-                    <p class="mt-2 text-xs text-slate-500">
-                      {firstFlow.nodes.length} nodos · {firstFlow.edges.length} conexiones
-                    </p>
-                  </div>
-                {:else}
-                  <div class="mt-6 rounded-2xl border border-dashed border-slate-200 p-4 text-sm text-slate-400">
-                    Aún no hay flujos en esta categoría.
-                  </div>
-                {/if}
-              </button>
             </div>
           </section>
         {:else if appState.currentCategorySection === "subcategories"}
@@ -816,13 +729,6 @@
               </div>
             {/if}
           </section>
-        {:else if appState.currentCategorySection === "flows"}
-          <FlowSection
-            categoryName={category.name}
-            {flows}
-            oncreate={() => void handleCreateFlow()}
-            onopen={(flowId) => openFlowEditor(flowId)}
-          />
         {:else if appState.currentCategorySection === "tasks"}
           <section>
             <div class="mb-4 flex items-center gap-3">

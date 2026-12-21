@@ -8,10 +8,6 @@ import type {
   CategorySection,
   CategoryFormInput,
   ConceptNode,
-  CreateFlowInput,
-  Flow,
-  FlowEdge,
-  FlowNode,
   Item,
   ItemEditorState,
   ItemFormInput,
@@ -27,7 +23,6 @@ import type {
   NavigationSnapshot,
   QuickTextFormInput,
   QuickTextGroupFormInput,
-  UpdateFlowInput,
 } from "$lib/store/types";
 import {
   buildCategoryRecord,
@@ -35,7 +30,6 @@ import {
   generateCategoryId,
   generateItemId,
   getCategory,
-  getFlowById,
   getCategoryPathIds,
   getFlatCategoryEntries,
   replaceCategoryLink,
@@ -43,9 +37,6 @@ import {
   getQuickTextGroups,
   getQuickTextGroupSortOrder,
   normalizeAppData,
-  normalizeFlow,
-  normalizeFlowEdge,
-  normalizeFlowNode,
   normalizeQuickTextGroupSortOrders,
   normalizeQuickTextGroupIds,
   normalizeItemImages,
@@ -78,7 +69,6 @@ export const appState = $state({
   currentBoardMode: "gallery" as BoardMode,
   currentBoardFilterId: null as string | null,
   currentCategorySection: "concept-map" as CategorySection,
-  currentFlowId: null as string | null,
   itemEditor: null as ItemEditorState | null,
   searchQuery: "",
   navigationHistory: [] as NavigationSnapshot[],
@@ -127,9 +117,7 @@ interface NavigationOptions {
 export const HOME_PAGES = [
   { value: "welcome", label: "Bienvenida", open: showWelcome },
   { value: "board", label: "Categorías", open: (options: NavigationOptions) => showBoard("gallery", null, options) },
-  { value: "flows", label: "Flujos", open: showFlows },
   { value: "quick-texts", label: "Textos Rápidos", open: showQuickTexts },
-  { value: "transcription", label: "Transcribir audio", open: showTranscription },
   { value: "search", label: "Buscar", open: showSearch },
 ];
 
@@ -422,70 +410,6 @@ function sanitizeCategorySection(section: CategorySection | null | undefined): C
   return section ?? DEFAULT_CATEGORY_SECTION;
 }
 
-function buildDefaultFlowNodes(flowId: string): FlowNode[] {
-  return [
-    normalizeFlowNode(
-      {
-        id: `${flowId}-node-1`,
-        type: "input",
-        title: "Inicio",
-        description: "",
-        comments: "",
-        linked_note_ids: [],
-        position: { x: 80, y: 120 },
-      },
-      `${flowId}-node-1`,
-    ) as FlowNode,
-    normalizeFlowNode(
-      {
-        id: `${flowId}-node-2`,
-        type: "process",
-        title: "Paso principal",
-        description: "",
-        comments: "",
-        linked_note_ids: [],
-        position: { x: 320, y: 120 },
-      },
-      `${flowId}-node-2`,
-    ) as FlowNode,
-    normalizeFlowNode(
-      {
-        id: `${flowId}-node-3`,
-        type: "output",
-        title: "Resultado",
-        description: "",
-        comments: "",
-        linked_note_ids: [],
-        position: { x: 560, y: 120 },
-      },
-      `${flowId}-node-3`,
-    ) as FlowNode,
-  ];
-}
-
-function buildDefaultFlowEdges(flowId: string): FlowEdge[] {
-  return [
-    normalizeFlowEdge(
-      {
-        id: `${flowId}-edge-1`,
-        source: `${flowId}-node-1`,
-        target: `${flowId}-node-2`,
-        label: "",
-      },
-      `${flowId}-edge-1`,
-    ) as FlowEdge,
-    normalizeFlowEdge(
-      {
-        id: `${flowId}-edge-2`,
-        source: `${flowId}-node-2`,
-        target: `${flowId}-node-3`,
-        label: "",
-      },
-      `${flowId}-edge-2`,
-    ) as FlowEdge,
-  ];
-}
-
 function generateQuickTextGroupId(appData: AppData): string {
   const existingIds = new Set(getQuickTextGroups(appData).map((group) => group.id));
 
@@ -593,32 +517,6 @@ function quickTextGroupIdsMatch(left: string[], right: string[]): boolean {
   return left.every((groupId, index) => groupId === right[index]);
 }
 
-function normalizeFlowDraft(flowId: string, input: CreateFlowInput | UpdateFlowInput): Flow {
-  return normalizeFlow(
-    {
-      id: flowId,
-      category_id: input.categoryId,
-      title: input.title ?? "",
-      comments: input.comments ?? "",
-      linked_note_ids: input.linked_note_ids ?? [],
-      nodes: input.nodes ?? buildDefaultFlowNodes(flowId),
-      edges: input.edges ?? buildDefaultFlowEdges(flowId),
-      created_at: new Date().toISOString(),
-      updated_at: new Date().toISOString(),
-    },
-    flowId,
-  ) as Flow;
-}
-
-function resolveNextFlowCategoryId(
-  input: UpdateFlowInput,
-  currentCategoryId: Flow["category_id"],
-): Flow["category_id"] {
-  return Object.prototype.hasOwnProperty.call(input, "categoryId")
-    ? (input.categoryId ?? null)
-    : currentCategoryId;
-}
-
 function canUseLocalStorage(): boolean {
   return typeof window !== "undefined" && typeof window.localStorage !== "undefined";
 }
@@ -642,7 +540,6 @@ function getCurrentNavigation(): NavigationSnapshot {
     boardMode: appState.currentBoardMode,
     boardFilterId: appState.currentBoardFilterId,
     categorySection: appState.currentCategorySection,
-    flowId: appState.currentFlowId,
   };
 }
 
@@ -654,13 +551,11 @@ function navigationMatches(
     && left.categoryId === right.categoryId
     && left.boardMode === right.boardMode
     && left.boardFilterId === right.boardFilterId
-    && left.categorySection === right.categorySection
-    && left.flowId === right.flowId;
+    && left.categorySection === right.categorySection;
 }
 
 function sanitizeNavigationHistory(appData: AppData): void {
   const validCategoryIds = new Set(Object.keys(appData.__SYSTEM_CATEGORIES__));
-  const validFlowIds = new Set(appData.__SYSTEM_FLOWS__.map((flow) => flow.id));
   const nextHistory: NavigationSnapshot[] = [];
 
   for (const snapshot of appState.navigationHistory) {
@@ -680,17 +575,10 @@ function sanitizeNavigationHistory(appData: AppData): void {
         ? snapshot.boardFilterId
         : null,
       categorySection: sanitizeCategorySection(snapshot.categorySection),
-      flowId: snapshot.flowId && validFlowIds.has(snapshot.flowId)
-        ? snapshot.flowId
-        : null,
     };
 
     if (snapshot.boardFilterId && !nextSnapshot.boardFilterId) {
       nextSnapshot.boardMode = "gallery";
-    }
-
-    if (snapshot.view === "flow-editor" && !nextSnapshot.flowId) {
-      continue;
     }
 
     nextHistory.push(nextSnapshot);
@@ -828,7 +716,6 @@ function applyNavigation(snapshot: NavigationSnapshot): void {
   appState.currentCategorySection = section === "concept-map" && category?.parent_id !== null
     ? "overview"
     : section;
-  appState.currentFlowId = snapshot.flowId ?? null;
 
   if (snapshot.view !== "item-editor") {
     appState.itemEditor = null;
@@ -860,13 +747,6 @@ function setAppData(appData: AppData): AppData {
   appState.appData = normalized;
   sanitizeNavigationHistory(normalized);
   sanitizeExpandedCategoryIds(normalized);
-  if (appState.currentFlowId && !getFlowById(normalized, appState.currentFlowId)) {
-    appState.currentFlowId = null;
-    if (appState.currentView === "flow-editor") {
-      appState.currentView = "category";
-      appState.currentCategorySection = "flows";
-    }
-  }
   return normalized;
 }
 
@@ -1246,7 +1126,6 @@ export function goBack(): void {
       boardMode: previousNavigation.boardMode,
       boardFilterId: previousNavigation.boardFilterId,
       categorySection: previousNavigation.categorySection,
-      flowId: previousNavigation.flowId,
     },
   });
 }
@@ -1258,9 +1137,6 @@ export function setCategorySection(section: CategorySection): void {
   appState.currentCategorySection = section === "concept-map" && currentCategory?.parent_id !== null
     ? "overview"
     : section;
-  if (section !== "flows") {
-    appState.currentFlowId = null;
-  }
 }
 
 export function openItemEditor({
@@ -1291,7 +1167,6 @@ export function openItemEditor({
       boardMode: appState.currentBoardMode,
       boardFilterId: appState.currentBoardFilterId,
       categorySection: appState.currentCategorySection,
-      flowId: null,
     },
     { recordHistory: recordHistory && appState.currentView !== "item-editor" },
   );
@@ -1317,85 +1192,6 @@ export function closeItemEditor(): void {
   selectCategory(appState.currentCategoryId ?? GENERAL_CATEGORY_ID, { recordHistory: false });
 }
 
-export function openFlowEditor(flowId: string): void {
-  const appData = requireAppData();
-  const flow = getFlowById(appData, flowId);
-
-  logClientEvent({
-    source: "flows",
-    action: "open_flow_started",
-    message: "Opening flow editor.",
-    context: {
-      flowId,
-      categoryId: flow?.category_id ?? null,
-    },
-  });
-
-  if (!flow) {
-    const error = new Error("El flujo ya no existe.");
-    logClientError(
-      "flows",
-      "open_flow_failed",
-      "Failed to open flow editor.",
-      error,
-      { flowId },
-    );
-    throw error;
-  }
-
-  navigate(
-    {
-      view: "flow-editor",
-      categoryId: flow.category_id,
-      boardMode: appState.currentBoardMode,
-      boardFilterId: appState.currentBoardFilterId,
-      categorySection: "flows",
-      flowId,
-    },
-    { recordHistory: appState.currentView !== "flow-editor" || appState.currentFlowId !== flowId },
-  );
-
-  expandCategoryPath(flow.category_id);
-
-  logClientEvent({
-    source: "flows",
-    action: "open_flow_completed",
-    message: "Opened flow editor.",
-    context: {
-      flowId,
-      categoryId: flow.category_id,
-      title: flow.title,
-      nodeCount: flow.nodes.length,
-    },
-  });
-}
-
-export function closeFlowEditor(): void {
-  if (appState.currentView !== "flow-editor") {
-    appState.currentFlowId = null;
-    return;
-  }
-
-  appState.currentFlowId = null;
-
-  if (appState.navigationHistory.length > 0) {
-    goBack();
-    return;
-  }
-
-  navigate(
-    {
-      view: "category",
-      categoryId: appState.currentCategoryId ?? GENERAL_CATEGORY_ID,
-      boardMode: appState.currentBoardMode,
-      boardFilterId: null,
-      categorySection: "flows",
-      flowId: null,
-    },
-    { recordHistory: false },
-  );
-}
-
 export function selectCategory(
   categoryId: string,
   options: NavigationOptions = {},
@@ -1415,7 +1211,6 @@ export function selectCategory(
       boardMode: appState.currentBoardMode,
       boardFilterId: null,
       categorySection: category?.parent_id === null ? "concept-map" : "overview",
-      flowId: null,
     },
     options,
   );
@@ -1447,7 +1242,6 @@ export function showBoard(
       boardMode: mode,
       boardFilterId: filterId,
       categorySection: appState.currentCategorySection,
-      flowId: null,
     },
     options,
   );
@@ -1472,7 +1266,6 @@ export function showWelcome(options: NavigationOptions = {}): void {
       boardMode: "gallery",
       boardFilterId: null,
       categorySection: appState.currentCategorySection,
-      flowId: null,
     },
     options,
   );
@@ -1526,7 +1319,6 @@ export function showLogs(options: NavigationOptions = {}): void {
       boardMode: appState.currentBoardMode,
       boardFilterId: null,
       categorySection: appState.currentCategorySection,
-      flowId: null,
     },
     options,
   );
@@ -1546,7 +1338,6 @@ export function showBackups(options: NavigationOptions = {}): void {
       boardMode: appState.currentBoardMode,
       boardFilterId: appState.currentBoardFilterId,
       categorySection: appState.currentCategorySection,
-      flowId: null,
     },
     options,
   );
@@ -1566,7 +1357,6 @@ export function showQuickTexts(options: NavigationOptions = {}): void {
       boardMode: appState.currentBoardMode,
       boardFilterId: null,
       categorySection: appState.currentCategorySection,
-      flowId: null,
     },
     options,
   );
@@ -1578,17 +1368,6 @@ export function showQuickTexts(options: NavigationOptions = {}): void {
   });
 }
 
-export function showTranscription(options: NavigationOptions = {}): void {
-  navigate({
-    view: "transcription",
-    categoryId: appState.currentCategoryId,
-    boardMode: appState.currentBoardMode,
-    boardFilterId: null,
-    categorySection: appState.currentCategorySection,
-    flowId: null,
-  }, options);
-}
-
 export function showSearch(options: NavigationOptions = {}): void {
   navigate(
     {
@@ -1597,7 +1376,6 @@ export function showSearch(options: NavigationOptions = {}): void {
       boardMode: appState.currentBoardMode,
       boardFilterId: null,
       categorySection: appState.currentCategorySection,
-      flowId: null,
     },
     options,
   );
@@ -1609,26 +1387,6 @@ export function showSearch(options: NavigationOptions = {}): void {
     context: {
       queryLength: appState.searchQuery.trim().length,
     },
-  });
-}
-
-export function showFlows(options: NavigationOptions = {}): void {
-  navigate(
-    {
-      view: "flows",
-      categoryId: null,
-      boardMode: appState.currentBoardMode,
-      boardFilterId: null,
-      categorySection: "flows",
-      flowId: null,
-    },
-    options,
-  );
-
-  logClientEvent({
-    source: "navigation",
-    action: "show_flows",
-    message: "Navigated to global flows view.",
   });
 }
 
@@ -2198,215 +1956,6 @@ export async function deleteLink(categoryId: string, linkIndex: number): Promise
   }
 }
 
-export async function createFlow(input: CreateFlowInput): Promise<string> {
-  const flowId = `flow_${crypto.randomUUID().replace(/-/g, "").slice(0, 12)}`;
-  const normalizedFlow = normalizeFlowDraft(flowId, input);
-
-  logClientEvent({
-    source: "flows",
-    action: "create_flow_started",
-    message: "Creating a new flow.",
-    context: {
-      flowId,
-      categoryId: normalizedFlow.category_id,
-      title: normalizedFlow.title,
-      nodeCount: normalizedFlow.nodes.length,
-    },
-  });
-
-  try {
-    await mutateAppData((draft) => {
-      draft.__SYSTEM_FLOWS__.unshift(normalizedFlow);
-    });
-
-    logClientEvent({
-      source: "flows",
-      action: "create_flow_completed",
-      message: "Flow created successfully.",
-      context: {
-        flowId,
-        categoryId: normalizedFlow.category_id,
-        title: normalizedFlow.title,
-        nodeCount: normalizedFlow.nodes.length,
-      },
-    });
-
-    return flowId;
-  } catch (error) {
-    logClientError(
-      "flows",
-      "create_flow_failed",
-      "Failed to create flow.",
-      error,
-      {
-        flowId,
-        categoryId: normalizedFlow.category_id,
-        title: normalizedFlow.title,
-      },
-    );
-    throw error;
-  }
-}
-
-export async function updateFlow(flowId: string, input: UpdateFlowInput): Promise<void> {
-  const currentFlow = getFlowById(requireAppData(), flowId);
-  if (!currentFlow) {
-    throw new Error("El flujo ya no existe.");
-  }
-
-  const nextTimestamp = new Date().toISOString();
-  const nextCategoryId = resolveNextFlowCategoryId(input, currentFlow.category_id);
-
-  logClientEvent({
-    source: "flows",
-    action: "update_flow_started",
-    message: "Updating flow.",
-    context: {
-      flowId,
-      categoryId: nextCategoryId,
-      title: input.title ?? currentFlow.title,
-    },
-  });
-
-  try {
-    await mutateAppData((draft) => {
-      const flowIndex = draft.__SYSTEM_FLOWS__.findIndex((entry) => entry.id === flowId);
-      if (flowIndex === -1) {
-        throw new Error("El flujo ya no existe.");
-      }
-
-      const previousFlow = draft.__SYSTEM_FLOWS__[flowIndex];
-      const normalizedFlow = normalizeFlow(
-        {
-          ...previousFlow,
-          category_id: resolveNextFlowCategoryId(input, previousFlow.category_id),
-          title: input.title ?? previousFlow.title,
-          comments: input.comments ?? previousFlow.comments,
-          linked_note_ids: input.linked_note_ids ?? previousFlow.linked_note_ids,
-          nodes: input.nodes ?? previousFlow.nodes,
-          edges: input.edges ?? previousFlow.edges,
-          created_at: previousFlow.created_at,
-          updated_at: nextTimestamp,
-        },
-        flowId,
-      );
-
-      if (!normalizedFlow) {
-        throw new Error("No se pudo normalizar el flujo.");
-      }
-
-      draft.__SYSTEM_FLOWS__[flowIndex] = normalizedFlow;
-    });
-
-    logClientEvent({
-      source: "flows",
-      action: "update_flow_completed",
-      message: "Flow updated successfully.",
-      context: {
-        flowId,
-        updatedAt: nextTimestamp,
-      },
-    });
-  } catch (error) {
-    logClientError(
-      "flows",
-      "update_flow_failed",
-      "Failed to update flow.",
-      error,
-      {
-        flowId,
-        categoryId: nextCategoryId,
-        title: input.title ?? currentFlow.title,
-      },
-    );
-    throw error;
-  }
-}
-
-export async function deleteFlow(flowId: string): Promise<void> {
-  const flow = getFlowById(requireAppData(), flowId);
-  if (!flow) {
-    throw new Error("El flujo ya no existe.");
-  }
-
-  logClientEvent({
-    source: "flows",
-    action: "delete_flow_started",
-    message: "Deleting flow.",
-    context: {
-      flowId,
-      categoryId: flow.category_id,
-      title: flow.title,
-      nodeCount: flow.nodes.length,
-    },
-  });
-
-  try {
-    await mutateAppData((draft) => {
-      const flowIndex = draft.__SYSTEM_FLOWS__.findIndex((entry) => entry.id === flowId);
-      if (flowIndex === -1) {
-        throw new Error("El flujo ya no existe.");
-      }
-      draft.__SYSTEM_FLOWS__.splice(flowIndex, 1);
-    });
-
-    if (appState.currentFlowId === flowId) {
-      appState.currentFlowId = null;
-    }
-
-    if (appState.currentView === "flow-editor") {
-      closeFlowEditor();
-    }
-
-    logClientEvent({
-      source: "flows",
-      action: "delete_flow_completed",
-      message: "Flow deleted successfully.",
-      context: {
-        flowId,
-        categoryId: flow.category_id,
-      },
-    });
-  } catch (error) {
-    logClientError(
-      "flows",
-      "delete_flow_failed",
-      "Failed to delete flow.",
-      error,
-      {
-        flowId,
-        categoryId: flow.category_id,
-        title: flow.title,
-      },
-    );
-    throw error;
-  }
-}
-
-export async function updateGlobalFlowLinkedNotes(noteIds: string[]): Promise<void> {
-  const appData = requireAppData();
-
-  const validNoteIds = new Set(
-    appData.__SYSTEM_TASKS__
-      .filter((item) => item.type === "note")
-      .map((item) => item.id),
-  );
-
-  appData.__SYSTEM_GLOBAL_FLOW_LINKED_NOTE_IDS__ = [...new Set(noteIds)]
-    .filter((noteId) => validNoteIds.has(noteId));
-
-  logClientEvent({
-    source: "globalFlows",
-    action: "global_flow_linked_notes_updated",
-    message: "Global flow linked notes were updated.",
-    context: {
-      linkedNoteCount: appData.__SYSTEM_GLOBAL_FLOW_LINKED_NOTE_IDS__.length,
-    },
-  });
-
-  await persistData();
-}
-
 export async function updateGlobalQuickTextLinkedNotes(noteIds: string[]): Promise<void> {
   const appData = requireAppData();
 
@@ -2431,15 +1980,6 @@ export async function updateGlobalQuickTextLinkedNotes(noteIds: string[]): Promi
   await persistData();
 }
 
-export async function linkNoteToGlobalFlows(noteId: string): Promise<void> {
-  const appData = requireAppData();
-
-  await updateGlobalFlowLinkedNotes([
-    ...(appData.__SYSTEM_GLOBAL_FLOW_LINKED_NOTE_IDS__ ?? []),
-    noteId,
-  ]);
-}
-
 export async function linkNoteToGlobalQuickTexts(noteId: string): Promise<void> {
   const appData = requireAppData();
 
@@ -2447,15 +1987,6 @@ export async function linkNoteToGlobalQuickTexts(noteId: string): Promise<void> 
     ...(appData.__SYSTEM_GLOBAL_QUICK_TEXT_LINKED_NOTE_IDS__ ?? []),
     noteId,
   ]);
-}
-
-export async function unlinkNoteFromGlobalFlows(noteId: string): Promise<void> {
-  const appData = requireAppData();
-
-  await updateGlobalFlowLinkedNotes(
-    (appData.__SYSTEM_GLOBAL_FLOW_LINKED_NOTE_IDS__ ?? [])
-      .filter((id) => id !== noteId),
-  );
 }
 
 export async function unlinkNoteFromGlobalQuickTexts(noteId: string): Promise<void> {

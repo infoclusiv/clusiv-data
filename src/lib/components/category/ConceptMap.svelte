@@ -1362,7 +1362,7 @@
         <button class="btn-ghost rounded-full border border-slate-200 bg-white/85" onclick={() => (sectionMenu = !sectionMenu)}><Filter size={16}/> Secciones <ChevronDown size={14}/></button>
         {#if sectionMenu}
           <div class="absolute right-0 top-full z-30 mt-2 w-48 rounded-xl border border-slate-200 bg-white p-2 shadow-xl">
-            {#each [{id:"overview",name:"Vista general"},{id:"notes",name:"Notas"},{id:"tasks",name:"Tareas"},{id:"links",name:"Enlaces"},{id:"subcategories",name:"Subcategorías"},{id:"flows",name:"Flujos"}] as section}
+            {#each [{id:"overview",name:"Vista general"},{id:"notes",name:"Notas"},{id:"tasks",name:"Tareas"},{id:"links",name:"Enlaces"},{id:"subcategories",name:"Subcategorías"}] as section}
               <button class="w-full rounded-lg px-3 py-2 text-left text-sm hover:bg-brand-50" onclick={() => setCategorySection(section.id as import("$lib/store/types").CategorySection)}>{section.name}</button>
             {/each}
           </div>

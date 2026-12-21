@@ -123,9 +123,9 @@
     <div class="mt-4 rounded-[1.25rem] border border-slate-200 bg-slate-50/70 p-4">
       <div class="grid gap-4 lg:grid-cols-[minmax(0,1.35fr)_minmax(0,1fr)]">
         <div>
-          <label class="section-label" for="global-flow-linked-note-search">Buscar nota</label>
+          <label class="section-label" for="quick-text-linked-note-search">Buscar nota</label>
           <input
-            id="global-flow-linked-note-search"
+            id="quick-text-linked-note-search"
             class="input-base mt-2"
             placeholder="Titulo, contenido o categoria"
             bind:value={noteSearch}

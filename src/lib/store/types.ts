@@ -6,12 +6,9 @@ export type AppView =
   | "board"
   | "logs"
   | "backups"
-  | "transcription"
   | "quick-texts"
   | "search"
-  | "flows"
-  | "item-editor"
-  | "flow-editor";
+  | "item-editor";
 export type BoardMode = "gallery" | "detail";
 export type LogLevel = "debug" | "info" | "warn" | "error" | "fatal";
 export type CategorySection =
@@ -20,8 +17,7 @@ export type CategorySection =
   | "tasks"
   | "notes"
   | "links"
-  | "subcategories"
-  | "flows";
+  | "subcategories";
 export interface Link {
   title: string;
   url: string;
@@ -211,7 +207,6 @@ export interface UIState {
   currentBoardMode: BoardMode;
   currentBoardFilterId: string | null;
   currentCategorySection: CategorySection;
-  currentFlowId: string | null;
 }
 
 export interface NavigationSnapshot {
@@ -220,7 +215,6 @@ export interface NavigationSnapshot {
   boardMode: BoardMode;
   boardFilterId: string | null;
   categorySection: CategorySection;
-  flowId: string | null;
 }
 
 export interface CategoryFormInput {

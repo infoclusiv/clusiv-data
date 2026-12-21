@@ -1,7 +1,7 @@
 <script lang="ts">
   import { Plus } from "lucide-svelte";
 
-  import GlobalFlowLinkedNotes from "$lib/components/flows/GlobalFlowLinkedNotes.svelte";
+  import QuickTextLinkedNotes from "$lib/components/QuickTextLinkedNotes.svelte";
   import QuickTextDialog from "$lib/components/dialogs/QuickTextDialog.svelte";
   import QuickTextGroupDialog from "$lib/components/dialogs/QuickTextGroupDialog.svelte";
   import QuickTextCreateMenu from "$lib/components/quick-texts/QuickTextCreateMenu.svelte";
@@ -266,7 +266,7 @@
         />
       {/if}
 
-      <GlobalFlowLinkedNotes
+      <QuickTextLinkedNotes
         appData={appState.appData}
         linkedNoteIds={globalQuickTextLinkedNoteIds}
         onlinknote={(noteId) => void linkNoteToGlobalQuickTexts(noteId)}

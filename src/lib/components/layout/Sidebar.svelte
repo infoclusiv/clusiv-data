@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onDestroy } from "svelte";
-  import { Bug, Clipboard, Download, FolderArchive, GitBranch, ListChecks, Mic, Search, Settings } from "lucide-svelte";
+  import { Bug, Clipboard, Download, FolderArchive, ListChecks, Search, Settings } from "lucide-svelte";
 
   import NavRail from "$lib/components/layout/NavRail.svelte";
   import Modal from "$lib/components/ui/Modal.svelte";
@@ -17,12 +17,10 @@
     setSidebarWidth,
     showBackups,
     showBoard,
-    showFlows,
     showHome,
     showLogs,
     showQuickTexts,
     showSearch,
-    showTranscription,
   } from "$lib/store/appState.svelte";
   import { showSnackbar } from "$lib/store/snackbar.svelte";
   import { getCategoryOptions } from "$lib/utils/categoryUtils";
@@ -139,31 +137,11 @@
 
   <div class="px-3 pb-2">
     <button
-      class={`btn-ghost w-full justify-start ${appState.currentView === "flows" ? "bg-white text-brand-800 shadow-sm ring-1 ring-brand-100" : "bg-white/65"}`}
-      onclick={() => showFlows()}
-    >
-      <GitBranch size={16} />
-      Flujos
-    </button>
-  </div>
-
-  <div class="px-3 pb-2">
-    <button
       class={`btn-ghost w-full justify-start ${appState.currentView === "quick-texts" ? "bg-white text-brand-800 shadow-sm ring-1 ring-brand-100" : "bg-white/65"}`}
       onclick={() => showQuickTexts()}
     >
       <Clipboard size={16} />
       Textos Rápidos
-    </button>
-  </div>
-
-  <div class="px-3 pb-2">
-    <button
-      class={`btn-ghost w-full justify-start ${appState.currentView === "transcription" ? "bg-white text-brand-800 shadow-sm ring-1 ring-brand-100" : "bg-white/65"}`}
-      onclick={() => showTranscription()}
-    >
-      <Mic size={16} />
-      Transcribir audio
     </button>
   </div>
 

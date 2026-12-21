@@ -7,14 +7,11 @@
   import BackupsView from "$lib/views/BackupsView.svelte";
   import BoardView from "$lib/views/BoardView.svelte";
   import CategoryView from "$lib/views/CategoryView.svelte";
-  import FlowEditorView from "$lib/views/FlowEditorView.svelte";
-  import FlowsView from "$lib/views/FlowsView.svelte";
   import ItemEditorView from "$lib/views/ItemEditorView.svelte";
   import LogsView from "$lib/views/LogsView.svelte";
   import WelcomeView from "$lib/views/WelcomeView.svelte";
   import QuickTextsView from "./lib/views/QuickTextsView.svelte";
   import SearchView from "./lib/views/SearchView.svelte";
-  import TranscriptionView from "$lib/views/TranscriptionView.svelte";
 
   let ready = $state(false);
 
@@ -46,16 +43,10 @@
           <BackupsView />
         {:else if appState.currentView === "quick-texts"}
           <QuickTextsView />
-        {:else if appState.currentView === "flows"}
-          <FlowsView />
-        {:else if appState.currentView === "transcription"}
-          <TranscriptionView />
         {:else if appState.currentView === "search"}
           <SearchView />
         {:else if appState.currentView === "item-editor"}
           <ItemEditorView />
-        {:else if appState.currentView === "flow-editor"}
-          <FlowEditorView />
         {:else}
           <WelcomeView />
         {/if}
