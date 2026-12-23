@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onDestroy } from "svelte";
-  import { Bug, Clipboard, Download, FolderArchive, ListChecks, Search, Settings } from "lucide-svelte";
+  import { Bug, Download, FolderArchive, Settings } from "lucide-svelte";
 
   import NavRail from "$lib/components/layout/NavRail.svelte";
   import Modal from "$lib/components/ui/Modal.svelte";
@@ -16,21 +16,21 @@
     setHomeDestination,
     setSidebarWidth,
     showBackups,
-    showBoard,
     showHome,
     showLogs,
-    showQuickTexts,
-    showSearch,
   } from "$lib/store/appState.svelte";
   import { showSnackbar } from "$lib/store/snackbar.svelte";
-  import { getCategoryOptions } from "$lib/utils/categoryUtils";
+  import { getCategoryOptions, visibleInNavigation } from "$lib/utils/categoryUtils";
 
   let stopResize: (() => void) | null = null;
   let settingsOpen = $state(false);
   let settingsButton = $state<HTMLButtonElement>();
   let homeDestination = $state("");
   let settingsError = $state("");
-  const categoryOptions = $derived(appState.appData ? getCategoryOptions(appState.appData) : []);
+  const categoryOptions = $derived.by(() => {
+    const data = appState.appData;
+    return data ? getCategoryOptions(data).filter(([id]) => visibleInNavigation(data, id)) : [];
+  });
 
   function openSettings(): void {
     homeDestination = getHomeDestination();
@@ -59,10 +59,6 @@
   function cleanupResize(): void {
     stopResize?.();
     stopResize = null;
-  }
-
-  function openBoardGallery(): void {
-    showBoard("gallery");
   }
 
   function handleResizeStart(event: PointerEvent): void {
@@ -125,71 +121,37 @@
     </button>
   </div>
 
-  <div class="px-3 pb-2">
-    <button
-      class="btn-primary w-full justify-start"
-      onclick={openBoardGallery}
-    >
-      <ListChecks size={16} />
-      Categorías
-    </button>
-  </div>
-
-  <div class="px-3 pb-2">
-    <button
-      class={`btn-ghost w-full justify-start ${appState.currentView === "quick-texts" ? "bg-white text-brand-800 shadow-sm ring-1 ring-brand-100" : "bg-white/65"}`}
-      onclick={() => showQuickTexts()}
-    >
-      <Clipboard size={16} />
-      Textos Rápidos
-    </button>
-  </div>
-
-  <div class="px-3 pb-3">
-    <button
-      class={`btn-ghost w-full justify-start ${appState.currentView === "search" ? "bg-white text-brand-800 shadow-sm ring-1 ring-brand-100" : "bg-white/65"}`}
-      onclick={() => showSearch()}
-    >
-      <Search size={16} />
-      Buscar
-    </button>
-  </div>
-
   <div class="mx-3 mb-2 h-px bg-slate-200/80"></div>
 
   <NavRail />
 
   <div class="mx-3 mt-2 h-px bg-slate-200/80"></div>
 
-  <div class="shrink-0 px-3 py-4">
-    <button
-      class="btn-ghost mb-2 w-full justify-start bg-white/65"
+  <div class="grid shrink-0 grid-cols-4 gap-2 px-3 py-2">
+    <button title="Depuración" aria-label="Depuración"
+      class="btn-ghost h-10 px-0 bg-white/65"
       onclick={() => showLogs()}
     >
-      <Bug size={16} />
-      Depuración
+      <Bug size={18} />
     </button>
 
-    <button
-      class="btn-ghost w-full justify-start bg-white/65"
+    <button title="Crear backup" aria-label="Crear backup"
+      class="btn-ghost h-10 px-0 bg-white/65"
       onclick={() => void handleBackup()}
     >
-      <Download size={16} />
-      Crear Backup
+      <Download size={18} />
     </button>
 
-    <button
-      class={`btn-ghost mt-2 w-full justify-start ${appState.currentView === "backups" ? "bg-white text-brand-800 shadow-sm ring-1 ring-brand-100" : "bg-white/65"}`}
+    <button title="Backups" aria-label="Backups"
+      class={`btn-ghost h-10 px-0 ${appState.currentView === "backups" ? "bg-white text-brand-800 shadow-sm ring-1 ring-brand-100" : "bg-white/65"}`}
       onclick={() => showBackups()}
     >
-      <FolderArchive size={16} />
-      Backups
+      <FolderArchive size={18} />
     </button>
 
-    <button type="button" bind:this={settingsButton} class="btn-ghost mt-2 w-full justify-start bg-white/65"
+    <button title="Configuración" aria-label="Configuración" type="button" bind:this={settingsButton} class="btn-ghost h-10 px-0 bg-white/65"
       aria-haspopup="dialog" onclick={openSettings}>
-      <Settings size={16} />
-      Configuración
+      <Settings size={18} />
     </button>
   </div>
 

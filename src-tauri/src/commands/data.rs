@@ -1305,6 +1305,7 @@ fn link_from_value(value: Value, changed: &mut bool) -> Link {
     let Value::Object(mut map) = value else {
         *changed = true;
         return Link {
+            map_note_id: None,
             title: String::new(),
             url: String::new(),
             images: Vec::new(),
@@ -1313,6 +1314,7 @@ fn link_from_value(value: Value, changed: &mut bool) -> Link {
     };
 
     Link {
+        map_note_id: map.remove("map_note_id").and_then(|v| v.as_str().map(str::to_owned)),
         title: string_value(map.remove("title"), "", changed),
         url: string_value(map.remove("url"), "", changed),
         images: item_images_value(map.remove("images"), changed),
@@ -1634,6 +1636,7 @@ fn links_from_map(map: &Map<String, Value>, key: &str) -> Vec<Link> {
                 .filter_map(|value| {
                     let entry = value.as_object()?;
                     Some(Link {
+                        map_note_id: None,
                         title: entry
                             .get("title")
                             .and_then(Value::as_str)
@@ -1914,6 +1917,7 @@ mod tests {
                         {
                             "title": "Example",
                             "url": "https://example.com",
+                            "map_note_id": "note-test",
                             "images": [
                                 {
                                     "id": "img_test",
@@ -1938,6 +1942,7 @@ mod tests {
 
         assert!(changed);
         let link = &data.categories["general"].links[0];
+        assert_eq!(link.map_note_id.as_deref(), Some("note-test"));
         assert_eq!(link.images.len(), 1);
         assert_eq!(link.images[0].data_url, "data:image/png;base64,abc");
         assert_eq!(link.images[0].name, "test.png");

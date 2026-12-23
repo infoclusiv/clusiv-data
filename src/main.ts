@@ -1,8 +1,22 @@
 import { mount } from "svelte";
+import { isTauri } from "@tauri-apps/api/core";
 
 import "./app.css";
 import App from "./App.svelte";
 import { getLogErrorContext, logClientEvent } from "$lib/store/appState.svelte";
+
+// Wry couples WebView2 pinch input to page zoom. Let the canvas handle
+// pinch first, then suppress the default zoom of the entire desktop UI.
+if (isTauri()) {
+  window.addEventListener("wheel", (event) => {
+    if (event.ctrlKey && !event.defaultPrevented) event.preventDefault();
+  }, { passive: false });
+  window.addEventListener("keydown", (event) => {
+    if (event.ctrlKey && !event.altKey && ["+", "=", "-", "0"].includes(event.key)) {
+      event.preventDefault();
+    }
+  });
+}
 
 window.addEventListener("error", (event) => {
   logClientEvent({

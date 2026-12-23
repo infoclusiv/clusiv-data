@@ -13,6 +13,7 @@
     "windows": [
       {
         "label": "main",
+        "zoomHotkeysEnabled": true,
         "title": "Clusiv Data",
         "width": 1100,
         "height": 750,

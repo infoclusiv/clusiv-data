@@ -117,8 +117,6 @@ interface NavigationOptions {
 export const HOME_PAGES = [
   { value: "welcome", label: "Bienvenida", open: showWelcome },
   { value: "board", label: "Categorías", open: (options: NavigationOptions) => showBoard("gallery", null, options) },
-  { value: "quick-texts", label: "Textos Rápidos", open: showQuickTexts },
-  { value: "search", label: "Buscar", open: showSearch },
 ];
 
 export function categoryHomeDestination(categoryId: string): string {

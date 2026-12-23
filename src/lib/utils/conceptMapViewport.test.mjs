@@ -1,7 +1,24 @@
 import assert from "node:assert/strict";
-import { conceptBounds, fitConceptCamera, scheduleConceptCameraFit, zoomConceptCamera, preserveConceptCameraOnResize, isMapZoomShortcut, isMapPanShortcut } from "./conceptMapViewport.ts";
+import { conceptBounds, fitConceptCamera, scheduleConceptCameraFit, zoomConceptCamera, wheelConceptCamera, preserveConceptCameraOnResize, isMapZoomShortcut, isMapPanShortcut } from "./conceptMapViewport.ts";
 
 const equal = (x, y, epsilon = 1e-8) => assert.ok(Math.abs(x - y) < epsilon, `${x} !== ${y}`);
+
+{
+  const viewport = { left: 210, top: 80, width: 900, height: 600 };
+  const camera = { x: -50, y: 70, scale: .4 };
+  const event = { clientX: 510, clientY: 280, deltaMode: 0, deltaX: -12.5, deltaY: 7 };
+  const pan = wheelConceptCamera(camera, event, viewport);
+  assert.deepEqual(pan, { x: -37.5, y: 63, scale: .4 });
+  assert.equal(wheelConceptCamera(camera, { ...event, altKey: true }, viewport), null);
+  assert.equal(wheelConceptCamera(camera, { ...event, metaKey: true }, viewport), null);
+  const pinch = { ...event, ctrlKey: true, deltaX: 0, deltaY: -5 };
+  const zoom = wheelConceptCamera(pan, pinch, viewport);
+  assert.ok(zoom.scale > pan.scale);
+  equal((300 - zoom.x) / zoom.scale, (300 - pan.x) / pan.scale);
+  equal((200 - zoom.y) / zoom.scale, (200 - pan.y) / pan.scale);
+  const back = wheelConceptCamera(zoom, { ...pinch, deltaY: 5 }, viewport);
+  for (const key of ["x", "y", "scale"]) equal(back[key], pan[key]);
+}
 
 function frameClock() {
   const pending = new Map();

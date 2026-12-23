@@ -14,6 +14,11 @@ export function deleteNoteEverywhere(draft: AppData, noteId: string): void {
   // Removing a primary map note must remove its visual node as well.
   // Keep children by promoting them one level; preserve unrelated linked notes.
   removePrimaryMapNode(draft.__SYSTEM_CONCEPT_NODES__, noteId);
+  for (const category of Object.values(draft.__SYSTEM_CATEGORIES__ ?? {})) {
+    for (const link of category.links) {
+      if (link.map_note_id === noteId) delete link.map_note_id;
+    }
+  }
 
   for (const concept of draft.__SYSTEM_CONCEPT_NODES__) {
     if (concept.parent_note_id === noteId) {

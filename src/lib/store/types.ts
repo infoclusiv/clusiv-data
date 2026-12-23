@@ -19,6 +19,7 @@ export type CategorySection =
   | "links"
   | "subcategories";
 export interface Link {
+  map_note_id?: string;
   title: string;
   url: string;
   images: ItemImage[];
@@ -26,6 +27,7 @@ export interface Link {
 }
 
 export interface LinkFormInput {
+  map_note_id?: string;
   title: string;
   url: string;
   images?: ItemImage[];

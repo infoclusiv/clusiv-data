@@ -16,7 +16,7 @@ export function ensurePrimaryMapNotes(data: AppData): void {
     const primary = node.primary_note_id
       ? itemById.get(node.primary_note_id) : undefined;
     if (primary?.type === "note") {
-      node.title = primary.title || "Nota sin título";
+      node.title = primary.title.trim() || node.title || "Nota sin título";
       continue;
     }
     let newId = `map-note-${node.id}`;

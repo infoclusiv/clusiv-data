@@ -13,6 +13,7 @@
   interface Props {
     open: boolean;
     categoryId: string;
+    mapNoteId?: string;
     editingLink?: Link | null;
     editingLinkIndex?: number | null;
     onclose: () => void;
@@ -21,6 +22,7 @@
   let {
     open,
     categoryId,
+    mapNoteId,
     editingLink = null,
     editingLinkIndex = null,
     onclose,
@@ -197,6 +199,7 @@
         showSnackbar(destinationId === categoryId ? "Enlace actualizado." : "Enlace movido.", "success");
       } else {
         await addLink(destinationId, {
+          map_note_id: mapNoteId,
           title: normalizedTitle,
           url: normalizedUrl,
           images: nextImages,

@@ -12,6 +12,15 @@ function runTest(name, fn) {
   }
 }
 
+runTest("moving a category link preserves its map note without changing other links", () => {
+  const link = normalizeLink({ title: "Example", url: "https://example.org", map_note_id: "note-1" }, 1);
+  const a = buildCategoryRecord("a", "A", null, "Carpeta", [link]);
+  const b = buildCategoryRecord("b", "B", null);
+  replaceCategoryLink({ __SYSTEM_CATEGORIES__: { a, b } }, "a", 0, "b", { title: "Edited" });
+  assert.equal(a.links.length, 0);
+  assert.equal(normalizeLinks(b.links)[0].map_note_id, "note-1");
+});
+
 runTest("normalizeLink defaults missing comments to an empty string", () => {
   const link = normalizeLink(
     {

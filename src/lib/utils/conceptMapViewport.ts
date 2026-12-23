@@ -20,6 +20,28 @@ export interface MapPoint { x: number; y: number; }
 export const DEFAULT_MAP_ROOT_POSITION: Readonly<MapPoint> = { x: 650, y: 440 };
 export interface MapCamera { x: number; y: number; scale: number; }
 
+export function wheelConceptCamera(
+  camera: MapCamera,
+  event: Pick<WheelEvent, "deltaMode" | "deltaX" | "deltaY" | "ctrlKey" | "altKey" | "metaKey" | "clientX" | "clientY">,
+  viewport: Pick<DOMRect, "left" | "top" | "width" | "height">,
+): MapCamera | null {
+  if (event.altKey || event.metaKey) return null;
+  const { deltaMode, deltaX, deltaY } = event;
+  const unit = (page: number) => deltaMode === 2 ? page : deltaMode === 1 ? 16 : 1;
+  const dy = deltaY * unit(viewport.height);
+  if (isMapZoomShortcut(event)) {
+    if (!dy) return null;
+    // Chromium encodes pinch scale as -100 * log(scale). Keep large wheel steps gentle.
+    const exponent = -Math.sign(dy) * Math.min(.384, Math.abs(dy) * .01, .08 + Math.abs(dy) * .001);
+    return zoomConceptCamera(camera, {
+      x: event.clientX - viewport.left, y: event.clientY - viewport.top,
+    }, Math.exp(exponent));
+  }
+  const dx = deltaX * unit(viewport.width);
+  if (!dx && !dy) return null;
+  return { ...camera, x: camera.x - dx, y: camera.y - dy };
+}
+
 /** Fit measured content once it is stable, optionally waiting for resizing to stop. */
 export function scheduleConceptCameraFit(
   readCamera: () => MapCamera | null,

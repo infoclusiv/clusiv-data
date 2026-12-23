@@ -1,6 +1,10 @@
 <script lang="ts">
   import { Archive, ArrowLeft, ArrowRight, ChevronDown, ClipboardList, FileText, Filter, Layers, Link2, Minus, Plus, Search, Tag, Target } from "lucide-svelte";
   import { fade } from "svelte/transition";
+  import { Pencil, Lock } from "lucide-svelte";
+  import LinkDialog from "$lib/components/dialogs/LinkDialog.svelte";
+  import { openUrl } from "$lib/store/appState.svelte";
+  import type { Link } from "$lib/store/types";
   import MapArchiveBadge from "$lib/components/category/MapArchiveBadge.svelte";
   import ArchivedMapNotes from "$lib/components/category/ArchivedMapNotes.svelte";
   import { getMapArchive } from "$lib/utils/conceptMapArchive";
@@ -24,7 +28,7 @@
   import { canReparentConcept } from "$lib/utils/conceptReparent";
   import { conceptNodeVisual, conceptNodeWidth, conceptNodeHeight, resizeConceptGeometry } from "$lib/utils/conceptNodeVisual";
   import { canFocusMapFromHover, canPanMapWithSpace, isPointerInsideMap, isMouseMapOpenClick } from "$lib/utils/conceptMapKeyboard";
-  import { DEFAULT_MAP_ROOT_POSITION, conceptBounds, fitConceptCamera, scheduleConceptCameraFit, zoomConceptCamera, preserveConceptCameraOnResize, isMapZoomShortcut, isMapPanShortcut } from "$lib/utils/conceptMapViewport";
+  import { DEFAULT_MAP_ROOT_POSITION, conceptBounds, fitConceptCamera, scheduleConceptCameraFit, zoomConceptCamera, preserveConceptCameraOnResize, wheelConceptCamera, isMapPanShortcut } from "$lib/utils/conceptMapViewport";
   import type { MapPoint, MapCamera } from "$lib/utils/conceptMapViewport";
   import type { ConceptNode } from "$lib/store/types";
   import { assignedGroupNoteIds, type GroupNoteDestination } from "$lib/utils/conceptGroupDissolution";
@@ -179,6 +183,30 @@
 
   const allNotes = $derived((appState.appData?.__SYSTEM_TASKS__ ?? []).filter((item) => item.type === "note"));
   const noteById = $derived(new Map(allNotes.map((note) => [note.id, note])));
+  type MapLink = { categoryId: string; link: Link; index: number };
+  let linkDialog = $state<{ categoryId: string; noteId: string; editing?: MapLink } | null>(null);
+  const mapLinks = $derived.by(() => {
+    const result = new Map<string, MapLink[]>();
+    for (const category of Object.values(appState.appData?.__SYSTEM_CATEGORIES__ ?? {})) {
+      category.links.forEach((link, index) => {
+        if (!link.map_note_id) return;
+        const entries = result.get(link.map_note_id) ?? [];
+        entries.push({ categoryId: category.id, link, index });
+        result.set(link.map_note_id, entries);
+      });
+    }
+    return result;
+  });
+
+  function linkLabel(link: Link) {
+    if (link.title && link.title !== link.url) return link.title;
+    try {
+      const url = new URL(link.url);
+      if (url.hostname === "github.com") return url.pathname.split("/")[2] || url.hostname;
+      if (url.hostname === "x.com") return "X · @" + url.pathname.split("/")[1];
+      return url.hostname.replace(/^www\./, "");
+    } catch { return link.url; }
+  }
   const mapNotes = $derived(getMapNotes(mapRecords, allNotes));
   const tagOptions = $derived(getAvailableNoteTags(allNotes, appState.appData?.__SYSTEM_NOTE_TAGS__));
   let tagsOpen = $state(false);
@@ -318,9 +346,17 @@
   let sectionMenu = $state(false);
   let initializedCategoryId: string | null = null;
 
-  const visibleNodes = $derived(nodes.filter((node) =>
-    !search.trim() || node.title.toLocaleLowerCase().includes(search.toLocaleLowerCase().trim()),
-  ));
+  const visibleNodes = $derived(nodes.filter((node) => {
+    const query = search.trim().toLocaleLowerCase();
+    if (!query) return true;
+    const id = node.primary_note_id ?? "";
+    const note = noteById.get(id);
+    return [node.title, node.icon === "Lock" ? "" : note?.comment,
+      ...(note?.links ?? []).map(link => link.title + " " + link.url),
+      ...(mapLinks.get(id) ?? []).map(({ link }) => link.title + " " + link.url),
+      ...(appState.appData?.__SYSTEM_FLOWS__ ?? []).filter(f => f.linked_note_ids.includes(id)).map(f => f.title)
+    ].join(" ").toLocaleLowerCase().includes(query);
+  }));
 
   // New concepts start in a radial layout. After a node is dragged, its
   // explicit saved position takes priority and never gets overwritten by layout.
@@ -465,6 +501,24 @@
     }
   }
 
+  function focusBranch(id: string): void {
+    if (!mapViewport) return;
+    const branch = new Set([id]);
+    for (const parent of branch) {
+      for (const { node } of renderedLayout) {
+        if (node.parent_id === parent) branch.add(node.id);
+      }
+    }
+    const cards = noteAnchors.filter(p => branch.has(p.node.id));
+    const center = cards.find(p => p.node.id === id);
+    if (!center) return;
+    const bounds = conceptBounds([...cards, ...shownNotes.filter(n => branch.has(n.conceptId))
+      .map(n => ({ ...n, width: NOTE_CARD_WIDTH, height: noteCardHeights[n.key] || NOTE_CARD_HEIGHT }))],
+      { centerX: center.x, centerY: center.y, margin: 35 });
+    autoFitOnResize = false;
+    camera = fitConceptCamera(bounds, mapViewport.clientWidth, mapViewport.clientHeight);
+  }
+
   function zoomByFactor(factor: number, anchor?: MapPoint): void {
     if (!mapViewport) return;
     const zoomed = zoomConceptCamera(camera, anchor ?? {
@@ -475,15 +529,14 @@
     camera = zoomed;
   }
 
-  function wheelZoom(event: WheelEvent): void {
-    // Ctrl+wheel is deliberately used instead of Alt+wheel:
-    // Windows reserves Alt+Space for its native window menu.
-    if (!mapViewport || !isMapZoomShortcut(event) || noteEditorOpen || showNotePicker || groupDialogOpen || archiveOwner !== null) return;
+  function navigateMap(event: WheelEvent): void {
+    if (!mapViewport || event.defaultPrevented || noteEditorOpen || showNotePicker || groupDialogOpen || archiveOwner !== null) return;
+    const next = wheelConceptCamera(camera, event, mapViewport.getBoundingClientRect());
+    if (!next) return;
     event.preventDefault();
-    if (elementDrag || marquee || draggingArchiveBadge) return;
-    const rect = mapViewport.getBoundingClientRect();
-    const anchor = { x: event.clientX - rect.left, y: event.clientY - rect.top };
-    zoomByFactor(Math.exp(-Math.max(-240, Math.min(240, event.deltaY)) * .0016), anchor);
+    if (elementDrag || marquee || draggingArchiveBadge || panDrag || resizeDrag || linkDrag || noteLinkDrag) return;
+    autoFitOnResize = false;
+    camera = next;
   }
 
   function isPointerCurrentlyOverMap(): boolean {
@@ -502,6 +555,7 @@
   }
 
   function focusMapElementIfAllowed(): void {
+    if (linkDialog) return;
     const viewport = mapViewport;
     if (!viewport || !canFocusMapFromHover({
       windowFocused: document.hasFocus(),
@@ -529,6 +583,7 @@
   }
 
   function keyDown(event: KeyboardEvent): void {
+    if (linkDialog) return;
     if (draggingArchiveBadge) return;
     if (archiveOwner !== null) return;
     if (contextMenu) {
@@ -625,7 +680,7 @@
     const viewport = mapViewport;
     if (!viewport) return;
     const targetCategoryId = categoryId;
-    viewport.addEventListener("wheel", wheelZoom, { passive: false });
+    viewport.addEventListener("wheel", navigateMap, { passive: false });
     let cancelResizeFit: (() => void) | undefined;
     let windowWidth = window.innerWidth;
     let windowHeight = window.innerHeight;
@@ -675,7 +730,7 @@
       window.removeEventListener("resize", resizeWindow);
       resolution.removeEventListener("change", resizeWindow);
       observer.disconnect();
-      viewport.removeEventListener("wheel", wheelZoom);
+      viewport.removeEventListener("wheel", navigateMap);
     };
   });
 
@@ -1549,14 +1604,16 @@
                   title={"Arrastrar para mover · clic para editar nota " + position.node.title}
                   aria-label={"Editar o mover nota " + position.node.title}
                 >
-                  <span class="shrink-0" style:color={shade.stroke}><FileText size={visual.iconPx}/></span>
+                  <span class="shrink-0" style:color={shade.stroke}>
+                    {#if position.node.icon === "Lock"}<Lock size={visual.iconPx}/>{:else}<FileText size={visual.iconPx}/>{/if}
+                  </span>
                   <span class="min-w-0 flex-1">
                     <span
                       class="block min-w-0 whitespace-normal break-words leading-[1.17] text-slate-900"
                       style:font-size={visual.titlePx + "px"}
                       style:font-weight={visual.weight}
-                    >{primaryNote?.title ?? position.node.title}</span>
-                    {#if primaryNote?.comment?.trim()}
+                    >{primaryNote?.title.trim() || position.node.title}</span>
+                    {#if primaryNote?.comment?.trim() && position.node.icon !== "Lock"}
                       <ConceptNotePreview text={primaryNote.comment} lines={2} class="mt-1 text-[12px] font-normal leading-relaxed"
                         bind:truncated={truncatedNotes[position.node.id]}/>
                     {/if}
@@ -1570,7 +1627,21 @@
                     {/if}
                   </span>
                 </button>
-                {#if primaryNote?.comment?.trim() && truncatedNotes[position.node.id]}
+                {#if primaryNote}
+                  {#each mapLinks.get(primaryNote.id) ?? [] as entry}
+                    <div class="mx-3 mb-1.5 flex items-center rounded-lg bg-white/70 text-xs text-slate-700">
+                      <button class="flex min-w-0 flex-1 items-center gap-2 p-2 hover:underline" title={entry.link.title || entry.link.url}
+                        onclick={() => openUrl(entry.link.url)}>
+                        <Link2 size={14} class="shrink-0"/><span class="truncate">{linkLabel(entry.link)}</span>
+                      </button>
+                      <button class="rounded-lg p-2 hover:bg-white" aria-label={"Editar enlace " + linkLabel(entry.link)}
+                        onclick={() => linkDialog = { categoryId: entry.categoryId, noteId: primaryNote.id, editing: entry }}>
+                        <Pencil size={13}/>
+                      </button>
+                    </div>
+                  {/each}
+                {/if}
+                {#if primaryNote?.comment?.trim() && position.node.icon !== "Lock" && truncatedNotes[position.node.id]}
                   <button
                     class="mx-2 mb-2 flex items-center gap-1 rounded-xl bg-white/65 px-2 py-1 text-left text-xs font-bold text-brand-800 hover:bg-white"
                     onpointerdown={(event) => event.stopPropagation()}
@@ -1585,6 +1656,13 @@
                 onpointerdown={(event) => event.stopPropagation()}
                 onclick={(event) => { event.stopPropagation(); quickMenuId = quickMenuId === position.node.id ? null : position.node.id; }}
               ><Plus size={15}/></button>
+              {#if renderedLayout.some(child => child.node.parent_id === position.node.id) || position.node.linked_note_ids.length}
+                <button class="concept-add-child absolute -top-3 right-5 z-10 flex h-7 w-7 items-center justify-center rounded-full border border-brand-200 bg-white text-brand-700"
+                  title="Enfocar rama" aria-label={"Enfocar rama " + position.node.title}
+                  onpointerdown={(event) => event.stopPropagation()} onclick={() => focusBranch(position.node.id)}>
+                  <Target size={15}/>
+                </button>
+              {/if}
               {#if quickMenuId === position.node.id}
                 <div class="concept-node-quick-menu absolute -right-3 top-10 z-30 w-[205px] space-y-1 rounded-2xl border border-brand-100 bg-white/95 p-2 shadow-xl backdrop-blur-xl"
                   onpointerdown={(event) => event.stopPropagation()} role="group" aria-label="Añadir al concepto">
@@ -1592,6 +1670,12 @@
                     onclick={() => createMapNote(position.node.id)}><FileText size={16} class="text-brand-700"/> Nueva nota</button>
                   <button class="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left text-xs font-semibold text-slate-700 hover:bg-emerald-50"
                     onclick={() => openExistingNotePicker(position.node.id)}><Link2 size={16} class="text-brand-700"/> Relacionar nota existente</button>
+                  {#if primaryNote}
+                    <button class="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left text-xs font-semibold text-slate-700 hover:bg-emerald-50"
+                      onclick={() => { quickMenuId = null; linkDialog = { categoryId: primaryNote.category_id, noteId: primaryNote.id }; }}>
+                      <Plus size={16}/> Añadir enlace de categoría
+                    </button>
+                  {/if}
                 </div>
               {/if}
               <button
@@ -1678,7 +1762,7 @@
           {selectedKeys.size} seleccionados · Arrastra para mover
           {#if selectedKeys.size > 1 || !selectedKeys.has(CATEGORY_ROOT_TARGET)} · Clic derecho para opciones · Ctrl+C / Ctrl+V para duplicar{/if}
         {:else}
-          Arrastra el fondo para seleccionar · Ctrl+A para seleccionar todo · Espacio para moverte · Ctrl + rueda para zoom
+          Desliza dos dedos para moverte · Pellizca o usa Ctrl + rueda para zoom · Espacio + arrastrar para mover · Arrastra para seleccionar · Ctrl+A para seleccionar todo
         {/if}
       </div>
     </div>
@@ -1731,6 +1815,11 @@
   {/key}
 {/if}
 
+{#if linkDialog}
+  <LinkDialog open categoryId={linkDialog.categoryId} mapNoteId={linkDialog.noteId}
+    editingLink={linkDialog.editing?.link} editingLinkIndex={linkDialog.editing?.index}
+    onclose={() => linkDialog = null}/>
+{/if}
 <ConceptNoteEditor
   open={noteEditorOpen}
   note={editingNote}

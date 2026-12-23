@@ -20,6 +20,11 @@ assert.deepEqual(data.__SYSTEM_CONCEPT_NODES__[0].note_positions,{"legacy-note":
 assert.equal(data.__SYSTEM_CONCEPT_NODES__[0].width,320);
 assert.deepEqual(data.__SYSTEM_CONCEPT_NODES__[0].position,{x:100,y:150});
 const snapshot=structuredClone(data);
+const untitled=structuredClone(data);
+untitled.__SYSTEM_TASKS__[1].title="";
+ensurePrimaryMapNotes(untitled);
+assert.equal(untitled.__SYSTEM_CONCEPT_NODES__[0].title,"Fuentes");
+assert.equal(untitled.__SYSTEM_TASKS__[1].title,"");
 ensurePrimaryMapNotes(data);
 assert.deepEqual(data,snapshot,"repeated normalization cannot duplicate notes");
 const edited=data.__SYSTEM_TASKS__.find(item=>item.id==="map-note-source");

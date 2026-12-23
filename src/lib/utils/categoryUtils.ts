@@ -220,6 +220,8 @@ export function normalizeLink(link: LinkFormInput | unknown, _fallbackIndex: num
   const candidate = link as Partial<LinkFormInput>;
 
   return {
+    ...(typeof candidate.map_note_id === "string" && candidate.map_note_id.trim()
+      ? { map_note_id: candidate.map_note_id } : {}),
     title: typeof candidate.title === "string" ? candidate.title : "",
     url: typeof candidate.url === "string" ? candidate.url : "",
     images: normalizeItemImages(candidate.images),
@@ -786,9 +788,20 @@ function compareCategoryOrder(left: Category, right: Category): number {
   return 0;
 }
 
+// Data requires General as a fallback. Keep it discoverable whenever it holds content.
+export function visibleInNavigation(data: AppData, id: string): boolean {
+  if (id !== GENERAL_CATEGORY_ID) return true;
+  const category = data.__SYSTEM_CATEGORIES__[id];
+  return Boolean(category?.links.length || category?.notes.trim()
+    || categoryHasChildren(data, id)
+    || getItemsForCategory(data, id).length
+    || data.__SYSTEM_CONCEPT_NODES__.some(node => node.category_id === id)
+    || data.__SYSTEM_FLOWS__.some(flow => flow.category_id === id));
+}
+
 export function getRootCategories(appData: AppData): Category[] {
   return Object.values(getCategoryMap(appData))
-    .filter((category) => category.parent_id === null)
+    .filter((category) => category.parent_id === null && visibleInNavigation(appData, category.id))
     .sort(compareCategoryOrder);
 }
 

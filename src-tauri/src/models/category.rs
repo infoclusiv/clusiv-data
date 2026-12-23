@@ -6,6 +6,8 @@ use super::FlowPosition;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
 pub struct Link {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub map_note_id: Option<String>,
     #[serde(default)]
     pub title: String,
     #[serde(default)]
